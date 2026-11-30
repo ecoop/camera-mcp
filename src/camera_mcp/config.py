@@ -65,7 +65,8 @@ class MonitorSettings:
     priority: int = 0  # analyzer service order under backlog: a higher-priority camera's queued segments
     # are analysed before a lower one's (ties: least-recently-served). Each camera stays in its own order.
     max_defer_seconds: float = 1800.0  # a motion segment is deferred (queued) up to this long; only past
-    # it is dropped and logged as unanalyzed. Bursts are absorbed and caught up in idle time.
+    # is the camera's backlog dropped, back to half this age, and logged as unanalyzed. Bursts are
+    # absorbed and caught up in idle time.
     max_clip_seconds: float = 120.0  # clips are cut off this long after the visit starts (a dove can sit for an hour)
     visit_close_seconds: float = 30.0  # a visit ends after this long without its animal being detected
     min_box_conf: float = 0.2  # detector boxes below this confidence are ignored

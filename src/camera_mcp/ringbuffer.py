@@ -53,10 +53,15 @@ def recorder_env() -> dict[str, str]:
     return {**os.environ, "TZ": "UTC"}
 
 
-def list_segments(seg_dir: Path) -> list[Segment]:
-    """Segments on disk, oldest first."""
+def list_segments(seg_dir: Path, after: float = 0.0) -> list[Segment]:
+    """Segments on disk that started after `after`, oldest first. The names sort by time, so older
+    ones are passed over by name alone: under a backlog there can be thousands, and reading each
+    one's time on every pass takes the interpreter away from the analyzer."""
     segments = []
+    last = time.strftime(_NAME, time.gmtime(after))
     for path in seg_dir.glob("*.ts"):
+        if path.stem <= last:
+            continue
         try:
             start = calendar.timegm(time.strptime(path.stem, _NAME))
             end = path.stat().st_mtime

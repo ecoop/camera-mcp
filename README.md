@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-11-27_
+_Last updated: 2026-11-30_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -177,6 +177,9 @@ insects in the infrared light don't fill the disk; set `training_capture: true` 
 keep motion clips too. On a slow machine analysis thins to one frame per segment when it falls
 behind (counted as thinned in `analysis_health`, on the dashboard's health line and as a faint band
 on the Analytics lag charts); SpeciesNet takes about 4 s per frame on an Intel MacBook Pro's CPU.
+If a camera falls more than 30 minutes behind (`max_defer_seconds`), as in a long storm, its oldest
+footage is dropped, back to 15 minutes ago, and counted as unanalyzed, so cameras that share a
+`priority` all keep being analysed. Visits end at that gap rather than spanning it.
 
 Where the cameras are goes under `site:` in `cameras.yaml`. SpeciesNet drops species not found
 there, and an `allowlist` turns any other species into its class ("mammal", "bird"). `timezone`

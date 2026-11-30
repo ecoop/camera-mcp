@@ -80,7 +80,10 @@ class VisitTracker:
         self.open: dict[str, Visit] = {}
 
     def feed(self, t: float, detections: list[Detection], frame: np.ndarray | None = None) -> list[Visit]:
-        """Add one analysed frame at time `t`; return the visits this frame closed."""
+        """Add one analysed frame at time `t`; return the visits this frame closed. A visit whose kind
+        was last seen `close_after` ago ends first, even if this frame has the same kind in it: when
+        footage in between was never analysed (dropped, or the camera was down), that's a new visit."""
+        closed = self._close(lambda v: t - v.last_seen >= self.close_after)
         by_key: dict[str, list[Detection]] = defaultdict(list)
         named = {d.key for d in detections if d.key not in UNNAMED}
         for d in detections:
@@ -112,7 +115,7 @@ class VisitTracker:
                 visit.thumbnail = crop(frame, best.box)
                 visit.best_t = t  # the monitor tags this with its segment and saves the full frame
             visit.log.append((t, dets))
-        return self._close(lambda v: t - v.last_seen >= self.close_after)
+        return closed
 
     def close_all(self) -> list[Visit]:
         return self._close(lambda v: True)
