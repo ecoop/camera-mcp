@@ -79,6 +79,8 @@ def watermark(frame: np.ndarray, text: str) -> np.ndarray:
 
 BACKOFF = (2, 5, 10, 30, 60)  # seconds between reconnect attempts
 STATUS_EVERY = 5.0  # seconds between status writes while watching
+PRUNE_EVERY = 10.0  # seconds between clearing old segments out of a camera's ring buffer
+OPEN_VISIT_LAG = 300.0  # with analysis further behind than this, an open visit alone doesn't queue footage
 PAUSE_RECHECK = 30.0  # seconds between clock checks while a camera is outside its active window
 SHUTDOWN_SECONDS = 120.0  # at most this long, after stopping, to save open visits and their media
 
@@ -342,15 +344,19 @@ class CameraWorker:
     # ---- housekeeping -------------------------------------------------------------
 
     def _housekeep(self) -> None:
+        last_prune = 0.0
         while True:
             if self.camera.active and not self._active_now():
                 for proc in list(self.procs):  # window closed mid-stream: end it so we pause
                     stop_process(proc)
             finished = self.recorder_done.is_set() and self.watcher_done.is_set()
-            for step in (lambda: self.analyzer and self._schedule(finished),
-                         lambda: self._finish_pending(final=finished),
-                         lambda: self._finish_visits(final=finished and self.analysis_finished.is_set()),
-                         self._prune):
+            steps = [lambda: self.analyzer and self._schedule(finished),
+                     lambda: self._finish_pending(final=finished),
+                     lambda: self._finish_visits(final=finished and self.analysis_finished.is_set())]
+            if finished or time.monotonic() - last_prune >= PRUNE_EVERY:  # it reads every segment's time
+                steps.append(self._prune)
+                last_prune = time.monotonic()
+            for step in steps:
                 try:
                     step()
                 except Exception:  # one failure must not stop this camera's housekeeping
@@ -364,7 +370,7 @@ class CameraWorker:
 
     def _schedule(self, finished: bool) -> None:
         """Send finished segments to the analyzer if they overlap motion or an open visit."""
-        segments = ringbuffer.list_segments(self.seg_dir)
+        segments = ringbuffer.list_segments(self.seg_dir, after=self.considered_until)
         complete = segments if self.recorder_done.is_set() else segments[:-1]
         for seg in complete:
             if seg.start <= self.considered_until:
@@ -382,8 +388,14 @@ class CameraWorker:
             self.analysis_finished.set()
 
     def _needs_analysis(self, seg: ringbuffer.Segment, margin: float = 1.0) -> bool:
+        """Does it overlap motion, or an open visit? An open visit only counts while analysis is keeping
+        up: one that's open just because nothing has looked lately would otherwise queue all of the
+        camera's footage, and that backlog would keep it open. Once the queue is worked off, it counts
+        again, and the next frame analysed decides whether the animal is still here."""
+        limit = max(OPEN_VISIT_LAG, 2 * self.s.visit_close_seconds)  # enough queued to see it leave
         with self.lock:
-            if self.tracker.open:
+            oldest = next(iter(self.queued.values()), seg.start)  # queued in time order
+            if self.tracker.open and seg.start - oldest <= limit:
                 return True  # keep looking while an animal is here, moving or not
             spans = list(self.recent_windows) + ([(self.windows.open.start, float("inf"))] if self.windows.open else [])
         return any(seg.end >= start - margin and seg.start <= end + margin for start, end in spans)
@@ -407,9 +419,11 @@ class CameraWorker:
             self.pending_visits.append(visit)
 
     def _finish_visits(self, final: bool) -> None:
-        segments = ringbuffer.list_segments(self.seg_dir)
         with self.lock:
             pending = list(self.pending_visits)
+        if not pending:
+            return
+        segments = ringbuffer.list_segments(self.seg_dir)
         for visit in pending:
             clip_end = min(visit.last_seen + self.s.post_seconds, visit.start + self.s.max_clip_seconds)
             if not (final or any(seg.start > clip_end for seg in segments)):
@@ -459,9 +473,11 @@ class CameraWorker:
         return str(out.relative_to(self.data_dir))
 
     def _finish_pending(self, final: bool) -> None:
-        segments = ringbuffer.list_segments(self.seg_dir)
         with self.lock:
             pending = list(self.pending)
+        if not pending:
+            return
+        segments = ringbuffer.list_segments(self.seg_dir)
         for window in pending:
             clip_start = window.start - self.s.pre_seconds
             clip_end = min(window.last_motion + self.s.post_seconds, window.start + self.s.max_clip_seconds)
@@ -553,6 +569,15 @@ class _Scheduler:
         self._last_served[best_cam] = self._served
         return self._q[best_cam].popleft()
 
+    def take_before(self, camera: str, cutoff: float) -> list[ringbuffer.Segment]:
+        """Remove and return the camera's queued segments that ended before `cutoff`, oldest first."""
+        taken = []
+        with self._cv:
+            dq = self._q.get(camera)
+            while dq and dq[0][1].end < cutoff:
+                taken.append(dq.popleft()[1])
+        return taken
+
     def qsize(self) -> int:
         with self._cv:
             return sum(len(dq) for dq in self._q.values())
@@ -572,8 +597,11 @@ class Analyzer:
     segments are retained and queued, worked off as the machine catches up in the quiet that follows (the ring buffer
     keeps their footage while they wait). The queue (`_Scheduler`) drains the highest-priority
     camera's backlog first (`priority`, settable by time of day) while keeping each camera in
-    its own time order. Only a segment deferred past `max_defer_seconds` — sustained overload
-    beyond what the machine can ever analyse — is dropped, and recorded as a blind spot. On
+    its own time order. Once a camera's oldest segment has been deferred past `max_defer_seconds`
+    (sustained overload beyond what the machine can ever analyse), its backlog is dropped back to
+    half that age at once and recorded as a blind spot. That leaves the camera an unbroken run of
+    footage to analyse. Dropping only what had expired would leave the next segment about to expire
+    too, and dropping one per turn (as it once did) could leave a camera unanalysed for hours. On
     stop, queued segments are dropped and open visits are closed as they are.
     """
 
@@ -622,11 +650,14 @@ class Analyzer:
                     return
                 continue
             worker, seg = item
+            taken = [seg]
             try:
+                now = time.time()
                 if self.stop.is_set():
                     pass
-                elif time.time() - seg.end > worker.s.max_defer_seconds:
-                    self._skip(worker, seg)
+                elif now - seg.end > worker.s.max_defer_seconds:
+                    taken += self.sched.take_before(worker.camera.name, now - worker.s.max_defer_seconds / 2)
+                    self._skip(worker, taken)
                 else:
                     cam = worker.camera.name
                     lag = time.time() - seg.end
@@ -639,7 +670,8 @@ class Analyzer:
                 log.warning("%s: analysis failed for %s: %s", worker.camera.name, seg.path.name, e)
             finally:
                 with worker.lock:
-                    worker.queued.pop(seg.path, None)
+                    for s in taken:
+                        worker.queued.pop(s.path, None)
 
     def _flush_stats(self, force: bool = False) -> None:
         """Write one analysis-stats sample per STATS_EVERY (throughput, backlog, thinning, loss), then reset."""
@@ -678,11 +710,19 @@ class Analyzer:
             self._zoned.clear()
             self._last_zoned_report = now
 
-    def _skip(self, worker: CameraWorker, seg: ringbuffer.Segment) -> None:
-        """Deferred past the limit and still not reached: drop it, but record the blind spot."""
-        worker.store.add_skipped(worker.camera.name, seg.start, seg.end)
-        self._dropped[worker.camera.name] += 1
-        self._skipped[worker.camera.name] += seg.end - seg.start
+    def _skip(self, worker: CameraWorker, segs: list[ringbuffer.Segment]) -> None:
+        """Deferred too long and still not reached: drop them (in time order), but record the blind
+        spots, a run of touching segments as one."""
+        spans: list[list[float]] = []
+        for seg in segs:
+            if spans and seg.start <= spans[-1][1] + 1.0:  # as close as add_skipped counts as touching
+                spans[-1][1] = max(spans[-1][1], seg.end)
+            else:
+                spans.append([seg.start, seg.end])
+        self._dropped[worker.camera.name] += len(segs)
+        self._skipped[worker.camera.name] += sum(seg.end - seg.start for seg in segs)
+        for start, end in spans:
+            worker.store.add_skipped(worker.camera.name, start, end)
         now = time.time()
         if now - self._last_report >= self.SKIP_REPORT_EVERY:
             log.warning("analysis overloaded: dropped %s after deferring past %.0fs; sustained motion beyond what "

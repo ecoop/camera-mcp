@@ -177,9 +177,18 @@ Where the implementation differs from, or adds to, the plan above:
 - **Bursts are deferred, not dropped.** The bottleneck is a single GPU with no parallel headroom,
   but demand is bursty: motion segments are queued (their footage kept in the ring buffer) and
   worked off in the quiet that follows, so a daytime spike is caught up in a lull rather than
-  lost. Only a segment deferred past `max_defer_seconds` (sustained overload beyond what the
-  machine can analyse) is dropped and recorded as a blind spot — which bounds the retained
-  backlog to roughly that window.
+  lost. Only when a camera's oldest segment passes `max_defer_seconds` (sustained overload beyond
+  what the machine can analyse) is footage dropped: that camera's backlog, back to half that age,
+  in one go and recorded as a blind spot. The camera then has an unbroken run of footage to
+  analyse, so cameras that share a `priority` all keep being analysed, and the queued backlog stays
+  within roughly that window. (Priority is strict: a camera that uses all the analysis time by
+  itself still holds back lower-priority ones.) A visit ends at the gap instead of spanning it.
+- **An open visit can't feed a backlog.** With analysis more than 5 minutes behind on a camera
+  (longer if `visit_close_seconds` is over 150), an open visit alone no longer queues its footage;
+  only motion does. Otherwise a visit nothing has looked at stays open, queues everything, and so
+  keeps itself open. The cost: an animal sitting perfectly still through a long backlog can go
+  unseen for part of it, as it would with no visit open. That part isn't recorded as a blind spot,
+  since nothing moved.
 - **Vehicles are ignored by default.** With tiling on a wide-view camera, MegaDetector called
   garden furniture "vehicle" at 0.55–0.77; `detect_vehicles: true` turns them on for a camera
   that watches a driveway.
