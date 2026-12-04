@@ -187,13 +187,63 @@ def test_favourites_are_starred_apart_from_tags_and_listed_from_any_time(tmp_pat
     h = History(tmp_path / "monitor.db", {"east_deck": Camera("east_deck", "x")}, Site(timezone="UTC"))
     favs = h.find_visits(since="1h", favorites_only=True)["visits"]
     assert [v["id"] for v in favs] == [new, old]  # any time, hidden or not, newest first
-    assert favs[1]["favorite"] == {"kind": "clip", "clip_at": 12.35} and favs[0]["favorite"] == {"kind": "still", "clip_at": None}
+    assert favs[1]["favorite"] == {"kind": "clip", "clip_at": 12.35, "note": None, "with": []}
+    assert favs[0]["favorite"] == {"kind": "still", "clip_at": None, "note": None, "with": []}
     assert {v["id"]: v["favorite"] for v in h.find_visits(since="1h")["visits"]} == {plain: None}  # the normal grid: unchanged
     assert h.visits_by_id([old])[0]["favorite"]["kind"] == "clip"
     store = Store(tmp_path / "monitor.db")
     store.set_favorite(old, False)
     store.close()
     assert [v["id"] for v in h.find_visits(since="1h", favorites_only=True)["visits"]] == [new]
+
+
+def test_a_note_covers_the_visits_of_one_event_and_is_found_by_its_words(tmp_path):
+    """An owl's catch the log split over several visits: a note on one, extended to the visits just
+    before and after on that camera (not another camera's), is kept on each, survives a re-star, and
+    is found from any date by its words, in any order or case; wildcards are taken literally."""
+    store = Store(tmp_path / "monitor.db")
+    box = [[(0.4, 0.4, 0.1, 0.1, 0.9)]]
+    a, b, c, d = (_tagged_visit(store, "backyard", box, NOW - 40 * 86400 + i * 60) for i in range(4))
+    other_cam = _tagged_visit(store, "east_fence", box, NOW - 40 * 86400 + 90)
+    assert store.extend_moment(a, "before") is None  # nothing before it: and nothing starred
+    assert store.set_note(b, "  Owl grabs a RAT #predation 100%  ") == [b]  # a note stars the visit
+    assert store.extend_moment(b, "after") == c and store.extend_moment(b, "before") == a
+    assert store.extend_moment(c, "after") == d  # from any visit of the moment, past its last
+    store.set_favorite(c, True, "clip", clip_at=3.0)  # re-starring at a clip moment keeps the note
+    store.set_note(d, "owl grabs a rat #predation 100%")  # an edit, from any of them, reaches all
+    with pytest.raises(ValueError):
+        store.extend_moment(a, "sideways")
+    store.close()
+    h = History(tmp_path / "monitor.db", {n: Camera(n, "x") for n in ("backyard", "east_fence")}, Site(timezone="UTC"))
+    found = h.find_visits(since="1h", note="RAT owl")["visits"]  # weeks old, words in any order
+    assert [v["id"] for v in found] == [d, c, b, a]
+    assert {v["favorite"]["note"] for v in found} == {"owl grabs a rat #predation 100%"}
+    assert found[1]["favorite"] == {"kind": "clip", "clip_at": 3.0, "note": "owl grabs a rat #predation 100%",
+                                    "with": [a, b, d]}
+    assert h.find_visits(note="100%")["total"] == 4 and h.find_visits(note="10_")["total"] == 0
+    assert h.find_visits(note="owl cat")["total"] == 0
+    assert other_cam not in {v["id"] for v in h.find_visits(since="60d", favorites_only=True)["visits"]}
+    store = Store(tmp_path / "monitor.db")
+    assert store.set_note(a, "") == [a, b, c, d]  # cleared everywhere; the stars stay
+    store.close()
+    assert h.find_visits(note="owl")["total"] == 0 and h.find_visits(favorites_only=True)["total"] == 4
+
+
+def test_a_neighbour_with_its_own_note_is_not_merged_silently(tmp_path):
+    """Adding a visit that has a different note refuses (merge by hand); one without a note, or in
+    another note-less moment, joins and takes this note."""
+    store = Store(tmp_path / "monitor.db")
+    box = [[(0.4, 0.4, 0.1, 0.1, 0.9)]]
+    a, b, c = (_tagged_visit(store, "backyard", box, NOW - 900 + i * 60) for i in range(3))
+    store.set_note(a, "raccoon on the fence")
+    store.set_note(b, "something else")
+    with pytest.raises(ValueError, match="note of its own"):
+        store.extend_moment(a, "after")
+    store.set_note(b, "")
+    assert store.extend_moment(a, "after") == b and store.extend_moment(b, "after") == c
+    store.close()
+    h = History(tmp_path / "monitor.db", {"backyard": Camera("backyard", "x")}, Site(timezone="UTC"))
+    assert [v["id"] for v in h.find_visits(note="raccoon")["visits"]] == [c, b, a]
 
 
 def test_a_visit_tag_follows_from_its_boxes_once_each_has_its_own():

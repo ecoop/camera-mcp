@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Eric Cooper.
 """What a person records about visits: correctness tags on a visit or a single box (with the
-species, if they say), favourites, and hiding or showing a visit by hand. Every write is refused
+species, if they say), favourites and their notes (one note can cover several visits: a moment),
+and hiding or showing a visit by hand. Every write is refused
 when editing is off (CAMERA_MCP_WEB_READONLY)."""
 
 from __future__ import annotations
@@ -189,7 +190,61 @@ def routes(ctx: Context) -> list[Route]:
             return JSONResponse({"error": str(e)}, status_code=404)
         finally:
             store.close()
-        return JSONResponse({"ok": True, "favorite": {"kind": kind, "clip_at": clip_at if kind == "clip" else None} if on else None})
+        return JSONResponse({"ok": True, "favorite": favorite_of(vid) if on else None})
+
+    def favorite_of(vid: int):
+        """The visit's favourite as the visit list shows it (note, and the other visits it covers)."""
+        got = history.visits_by_id([vid])
+        return got[0]["favorite"] if got else None
+
+    async def note_body(request: Request) -> dict | JSONResponse:
+        """The JSON body of a note write, or the error to send instead."""
+        if not ctx.editable:
+            return JSONResponse({"error": "editing is disabled (CAMERA_MCP_WEB_READONLY)"}, status_code=403)
+        if not ctx.db_path.exists():
+            return JSONResponse({"error": "there's no visit log yet: the monitor hasn't run"}, status_code=503)
+        try:
+            body = await request.json()
+        except (ValueError, json.JSONDecodeError):
+            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        return body if isinstance(body, dict) else JSONResponse({"error": "send a JSON object"}, status_code=400)
+
+    async def api_note_set(request: Request):
+        """Write a visit's note ({"note": "owl grabs a rat #predation"}), starring it if it isn't; the
+        note goes on every visit of its moment. A blank note clears it and keeps the stars."""
+        body = await note_body(request)
+        if isinstance(body, Response):
+            return body
+        vid, note = int(request.path_params["vid"]), body.get("note")
+        if note is not None and not isinstance(note, str):
+            return JSONResponse({"error": "note must be text"}, status_code=400)
+        store = Store(ctx.db_path)
+        try:
+            store.set_note(vid, note)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=404)
+        finally:
+            store.close()
+        return JSONResponse({"ok": True, "favorite": favorite_of(vid)})
+
+    async def api_moment_extend(request: Request):
+        """Add the camera's visit just before or after this visit's moment to it ({"add": "before"|
+        "after"}): one note for something split over several visits. `added` is null if there's none."""
+        body = await note_body(request)
+        if isinstance(body, Response):
+            return body
+        vid, side = int(request.path_params["vid"]), body.get("add")
+        if side not in ("before", "after"):
+            return JSONResponse({"error": "add must be before or after"}, status_code=400)
+        store = Store(ctx.db_path)
+        try:
+            added = store.extend_moment(vid, side)
+        except ValueError as e:
+            unknown = str(e).startswith("no visit")
+            return JSONResponse({"error": str(e)}, status_code=404 if unknown else 409)
+        finally:
+            store.close()
+        return JSONResponse({"ok": True, "added": added, "favorite": favorite_of(vid)})
 
     def api_tag_species(request: Request):
         """Suggestions for the tag species picker: names used in tags so far (most used first), then
@@ -229,6 +284,8 @@ def routes(ctx: Context) -> list[Route]:
         Route("/api/visit/{vid:int}/hidden", api_visit_hidden_set, methods=["POST"]),
         Route("/api/visit/{vid:int}/box-label", api_box_label_set, methods=["POST"]),
         Route("/api/visit/{vid:int}/favorite", api_favorite_set, methods=["POST"]),
+        Route("/api/visit/{vid:int}/note", api_note_set, methods=["POST"]),
+        Route("/api/visit/{vid:int}/moment", api_moment_extend, methods=["POST"]),
         Route("/api/labels/needs-box-tags", api_needs_box_tags),
         Route("/api/visit/{vid:int}/suggestion", api_visit_suggestion),
         Route("/api/labels/suggested", api_suggested),

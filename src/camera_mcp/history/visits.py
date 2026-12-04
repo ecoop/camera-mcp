@@ -15,6 +15,7 @@ from camera_mcp.history.base import (
     HistoryError,
     _fav_cols,
     _get,
+    _note_words,
     _tables,
     parse_when,
 )
@@ -28,14 +29,18 @@ class VisitQueries:
     def find_visits(self, since: str = "24h", until: str | None = None, cameras: list[str] | None = None,
                     tag: str | None = None, taxon: str | None = None, overlapping: str | None = None,
                     min_score: float = 0.0, limit: int = 50, include_suppressed: bool = False,
-                    favorites_only: bool = False, before_id: int | None = None) -> dict:
+                    favorites_only: bool = False, before_id: int | None = None, note: str | None = None) -> dict:
         """Visits overlapping the window, newest first. Visits the unnamed-visit gate hid (likely
         leaves, see gate.py) are left out and counted in `hidden`, unless `include_suppressed`.
         `favorites_only`: just the starred ones, from any time (the window is ignored) and hidden
-        or not: a favourite is a keeper wherever it is. `before_id`: the next page, the visits
+        or not: a favourite is a keeper wherever it is. `note`: starred visits whose note has every
+        one of these words (any case), likewise from any time. `before_id`: the next page, the visits
         listed after that one (`total` and `hidden` still count the whole window)."""
         now = time.time()
         t0, t1 = parse_when(since, now, self.tz), parse_when(until, now, self.tz)
+        words = _note_words(note or "")
+        if words:
+            favorites_only = True
         if favorites_only:
             t0, include_suppressed = 0.0, True
         names = self._camera_names(cameras, tag)
@@ -48,6 +53,9 @@ class VisitQueries:
                 params += p
             if favorites_only:
                 where += (" AND v.id IN (SELECT visit_id FROM favorites)" if "favorites" in _tables(db) else " AND 0")
+            for w in words:
+                where += " AND v.id IN (SELECT visit_id FROM favorites WHERE note LIKE ? ESCAPE '\\')"
+                params = [*params, w]
             hidden = 0 if include_suppressed else self._hidden(db, where, params, "v.")
             if not include_suppressed:
                 where = self._shown(db, where, "v.")
@@ -76,7 +84,9 @@ class VisitQueries:
             "score": r["score"], "max_at_once": r["max_count"], "frames": r["frames"],
             "has_thumbnail": r["thumbnail"] is not None, "clip": r["clip"],
             "suppressed": _get(r, "suppressed"), "verdict": r["verdict"],
-            "favorite": {"kind": _get(r, "fav_kind"), "clip_at": _get(r, "fav_at")} if _get(r, "fav_kind") else None,
+            "favorite": {"kind": _get(r, "fav_kind"), "clip_at": _get(r, "fav_at"), "note": _get(r, "fav_note"),
+                         "with": sorted(int(i) for i in (_get(r, "fav_with") or "").split(",") if i)}
+            if _get(r, "fav_kind") else None,  # with: the other visits its note covers
         }
 
     def visits_by_id(self, ids: list[int]) -> list[dict]:

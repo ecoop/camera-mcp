@@ -203,9 +203,9 @@ def test_the_ask_box_keeps_its_own_visit_limit(log, monkeypatch):
     sent = []
     real = a.history.find_visits
 
-    def find_visits(*args):
+    def find_visits(*args, **kwargs):
         sent.append(args[7])  # limit
-        return real(*args)
+        return real(*args, **kwargs)
     monkeypatch.setattr(a.history, "find_visits", find_visits)
     seen = {}
     for limit in (None, 5, 500):

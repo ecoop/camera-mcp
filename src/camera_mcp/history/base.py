@@ -61,11 +61,24 @@ def _has_column(db: sqlite3.Connection, name: str) -> bool:
 
 
 def _fav_cols(db: sqlite3.Connection) -> str:
-    """SQL for a visit row's favourite (kind, clip moment), NULL when the log has no favorites table."""
+    """SQL for a visit row's favourite: kind, clip moment, note, and the other visits its note covers
+    (comma-separated ids); NULL when the log has no favorites table (or, for the last, no moments)."""
     if "favorites" not in _tables(db):
-        return "NULL AS fav_kind, NULL AS fav_at"
+        return "NULL AS fav_kind, NULL AS fav_at, NULL AS fav_note, NULL AS fav_with"
+    moments = "moment" in {r[1] for r in db.execute("PRAGMA table_info(favorites)")}
+    with_ = ("(SELECT group_concat(g.visit_id) FROM favorites f JOIN favorites g ON g.moment = f.moment"
+             " AND g.visit_id != f.visit_id WHERE f.visit_id = v.id)") if moments else "NULL"
     return ("(SELECT kind FROM favorites f WHERE f.visit_id = v.id) AS fav_kind,"
-            " (SELECT clip_at FROM favorites f WHERE f.visit_id = v.id) AS fav_at")
+            " (SELECT clip_at FROM favorites f WHERE f.visit_id = v.id) AS fav_at,"
+            " (SELECT note FROM favorites f WHERE f.visit_id = v.id) AS fav_note,"
+            f" {with_} AS fav_with")
+
+
+def _note_words(text: str) -> list[str]:
+    """LIKE patterns for each word of a note search (all must appear, in any order or case)."""
+    def esc(w: str) -> str:
+        return w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return [f"%{esc(w)}%" for w in text.split()][:10]
 
 
 def _gated(db: sqlite3.Connection) -> bool:

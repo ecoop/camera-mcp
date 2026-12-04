@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-12-03_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -22,7 +22,7 @@ machine without saturating it.
 - **Ask Claude.** The MCP tools below answer live and history questions (what came by overnight, is
   the yard clear) and say plainly when a camera wasn't being watched.
 - **A web dashboard** for browsing visits and analytics, tagging detections down to single boxes,
-  favourites, a labels map, drawing zones, and a plain-English ask box.
+  favourites with searchable notes, a labels map, drawing zones, and a plain-English ask box.
 - **A morning brief** by email or iMessage.
 
 The design is in [docs/phase2-design.md](docs/phase2-design.md), backed by the
@@ -254,7 +254,7 @@ correction that is from the name: under the log's name it's real and named, "mor
 (animal → cat, bird → doves/pigeons, songbirds → house finch, rodent → rat); anywhere else it's wrong
 species, named (person → cat, songbirds → doves/pigeons). Our groups win over the tree: jays and
 crows are passerines, but songbirds → jays is wrong species. Keys while a visit is open: **f** false,
-**r** real, **c** correct…, **a** accept the suggestion, **n** or **→** next, **b** or **←** back
+**r** real, **c** correct…, **a** accept the suggestion, **m** a note, **n** or **→** next, **b** or **←** back
 (**‹ back** reopens the visit you just left, to fix a slip; the queue next walks is unchanged), **1–9** pick a box (in
 the tag row's order), **0** the whole visit; Tab reaches the buttons and Enter or Space presses one.
 The **boxes to tag** queue
@@ -268,7 +268,7 @@ too): a visit tagged false is left out, and one you named counts under that name
 On a phone the feeds page keeps its top short: paused cameras share one chip, and the filters fold
 behind one button that says what they're set to (tap it to change them).
 
-The viewer's own tools sit small and together above the tags: **▶ clip**, **☆**, **hide**, **boxes**
+The viewer's own tools sit small and together above the tags: **▶ clip**, **☆**, **note**, **hide**, **boxes**
 and **full-res ↗**.
 
 **Favourites.** Separate from tags, **☆** in the viewer stars a visit as a keeper. Starred
@@ -276,6 +276,15 @@ while its clip plays, it keeps that moment and reopens there (paused); starred o
 opens on the still. Starred visits show ★ after their name, and **★ favourites** in the filter bar
 lists them all, from any time (the window is ignored) and hidden or not. Nothing cleans up visit
 media today; any future cleanup must leave favourites alone.
+
+**Notes.** **note** (or **m**) writes what happened on a visit, for finding it again: "owl grabs a
+rat #predation". A note stars the visit, and Enter saves it (Esc undoes; an empty note clears it,
+the star stays). The log often splits one event into several visits; **+ visit before** and
+**+ visit after** add the camera's neighbouring visits to the note, which is then kept on each of
+them (a neighbour with a different note of its own isn't merged). **★ search notes** in the filter
+bar lists starred visits whose note has all the words typed, from any date, and starred tiles show
+their note. The ask box and Claude find them too: `find_visits(note="owl rat")`. Unstarring a noted
+visit asks first, since its note goes with it.
 
 A visit opens on its full-resolution still, even when the grid loaded before the visit ended; only a
 visit with no frame kept shows its thumbnail (scaled up, without boxes). In the viewer, scroll or
