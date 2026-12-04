@@ -10,6 +10,10 @@ species, group, camera, local hour or day), visit_media shows a visit's thumbnai
 monitor_status says which cameras are being watched now. analysis_health says how the detector
 kept up (throughput, backlog/lag, and anything dropped on overload).
 
+Notes: the owner stars memorable visits and writes notes on them ("owl grabs a rat #predation").
+find_visits(note="owl rat") finds them by their words, from any date: use it first when asked
+about a remembered event. One note can cover several visits of the same event (`favorite.with`).
+
 Filters: `since`/`until` take ISO times (local if no zone) or durations ago (15m, 4h, 3d, 2w),
 today, yesterday. `taxon` takes a group (songbirds, jays, crows, doves/pigeons, hawks, owls,
 cat, dog, rat, squirrel, rodent, skunk, raccoon, opossum, fox, coyote, person), the union

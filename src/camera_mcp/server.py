@@ -41,7 +41,7 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotent
 METADATA_TOOLS = ("find_visits", "activity_summary", "monitor_status", "analysis_health")
 METADATA_LIMIT, METADATA_MAX_LIMIT = 20, 50
 VISIT_FIELDS = ("id", "camera", "started", "last_seen", "still_there", "label", "group", "score", "max_at_once",
-                "frames", "suppressed", "verdict", "has_thumbnail")
+                "frames", "suppressed", "verdict", "has_thumbnail", "favorite")
 
 
 class CameraInfo(BaseModel):
@@ -137,7 +137,7 @@ def build_server(cameras: dict[str, Camera], history: History | None = None, dat
     async def find_visits(since: str = "24h", until: str | None = None, cameras: list[str] | None = None,
                           tag: str | None = None, taxon: str | None = None, overlapping: str | None = None,
                           min_score: float = 0.0, limit: int = METADATA_LIMIT if metadata_only else 50,
-                          include_suppressed: bool = False) -> dict[str, Any]:
+                          include_suppressed: bool = False, note: str | None = None) -> dict[str, Any]:
         """Animal visits in a stretch of time, newest first, with how much of it each camera was watched.
         Use for which / when / show-me questions.
 
@@ -153,12 +153,15 @@ def build_server(cameras: dict[str, Camera], history: History | None = None, dat
             limit: at most this many visits (1-500, or 1-50 here when metadata-only); `total` says how many matched
             include_suppressed: also list unnamed visits the gate hid as likely leaves (each has a
                 `suppressed` reason); otherwise they're only counted in `hidden`
+            note: words that must all appear in the owner's note on a starred visit (any case, e.g.
+                "owl rat"); searches every date, so since/until are ignored. A note can cover several
+                visits of one event: each visit's `favorite.with` lists the others
         """
         if metadata_only:
             limit = max(1, min(limit, METADATA_MAX_LIMIT))
         found = await anyio.to_thread.run_sync(lambda: ask(
             history.find_visits, since, until, cameras, tag, taxon, overlapping, min_score, limit,
-            include_suppressed))
+            include_suppressed, note=note))
         if metadata_only:
             found["visits"] = [{k: v.get(k) for k in VISIT_FIELDS} | {"clip": bool(v.get("clip"))}
                                for v in found["visits"]]

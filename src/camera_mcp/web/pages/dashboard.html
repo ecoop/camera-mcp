@@ -130,7 +130,16 @@ dialog .vmeta a{color:var(--accent);cursor:pointer}
 .tile[data-verdict=real]{outline:2px solid var(--good);outline-offset:-1px}
 .tile[data-verdict=false],.tile[data-verdict=wrong_species]{outline:2px solid var(--warn);outline-offset:-1px}
 .tile[data-fav=still] .sp::after,.tile[data-fav=clip] .sp::after{content:" \2605";color:#e0a800}  /* a favourite */
-.boxbtn.favbtn.on{color:#e0a800;border-color:#e0a800}  /* gold, not the red of other "on" buttons */
+.boxbtn.favbtn.on,.boxbtn#notebtn.on{color:#e0a800;border-color:#e0a800}  /* gold, not the red of other "on" buttons */
+/* a starred visit's note: what happened, found again by its words; it can cover the visits around it */
+.favnote{font-family:var(--mono);font-size:.72rem;color:var(--muted);display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;width:100%}
+.favnote input{flex:1 1 16rem;min-width:9rem;font-family:var(--mono);font-size:.74rem;padding:.2rem .45rem;
+  border:1px solid var(--line);border-radius:6px;background:var(--frame);color:var(--ink)}
+.favnote .boxbtn{font-size:.68rem;padding:.1rem .4rem}
+.favnote a{color:var(--accent);cursor:pointer} .favnote .noteerr{color:var(--warn)}
+.tile .note{color:var(--ink);font-style:italic;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nsearch{font-family:var(--mono);font-size:.78rem;width:10rem;padding:.2rem .45rem;border:1px solid var(--line);
+  border-radius:7px;background:var(--frame);color:var(--ink)}
 .tile .vpill{display:none;position:absolute;top:.4rem;right:.4rem;font-family:var(--mono);font-size:.66rem;font-weight:600;
   padding:.05rem .45rem;border-radius:999px;background:var(--frame);border:1px solid}
 .tile[data-verdict=real] .vpill{display:block;color:var(--good)} .tile[data-verdict=real] .vpill::after{content:"\2713  real"}
@@ -226,6 +235,8 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
     <input type="checkbox" id="showhidden"> + hidden</label>
   <label class="hidtog" id="favtoglbl" title="just your favourites, from any time (the time window is ignored), hidden or not">
     <input type="checkbox" id="favonly"> &#9733; favourites</label>
+  <input type="search" class="nsearch" id="notesearch" maxlength="200" autocomplete="off" placeholder="&#9733; search notes"
+    aria-label="search your notes" title="starred visits whose note has all these words (any date); Enter to search, empty to stop">
   </div>
   <div class="ask" id="askbox"><form id="askform"><input id="askq" maxlength="500" autocomplete="off"
       placeholder="visit #" aria-label="look up visits by number"><button id="askbtn">go</button></form></div>
@@ -302,13 +313,20 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
   <span class="vsec" title="this visit">
     <button class="boxbtn" id="playbtn" title="watch the clip (again to go back to the still)">&#9654; clip</button>
     <button class="boxbtn favbtn" id="favbtn" title="keep this one: star it as a favourite. While the clip plays, the star remembers that moment">&#9734;</button>
+    <button class="boxbtn" id="notebtn" title="write a note on what happened, to find it again by its words (m). Starts a star">note</button>
     <button class="boxbtn" id="hidebtn" title="hide this visit, or show one the gate or a zone hid (undo a mistake)">hide</button>
     <button class="boxbtn on" id="boxbtn" title="the detector's boxes on the still">boxes</button>
     <a class="boxbtn" id="cliplink" target="_blank" rel="noopener" title="the full-resolution still in its own tab: scroll to zoom, drag to pan">full-res &nearr;</a></span>
+  <div class="favnote" id="favnote" hidden>
+    <input id="notein" maxlength="1000" autocomplete="off" placeholder="what happened? e.g. owl grabs a rat #predation"
+      title="your note on this visit: Enter saves (a star keeps it), Esc undoes; empty clears it. Search it under the filters">
+    <button class="boxbtn" id="notebefore" title="this note also covers the visit just before, on this camera (one event the log split up)">+ visit before</button>
+    <button class="boxbtn" id="noteafter" title="this note also covers the visit just after, on this camera">+ visit after</button>
+    <span id="notewith"></span><span class="noteerr" id="noteerr"></span></div>
   <div class="boxtag" id="boxtag" hidden><span>tag</span><span id="tgts"></span>
     <button class="boxbtn" id="boxclear" hidden title="remove this box's own tag (it takes the visit's again, where that holds)">clear</button></div>
   <span class="vact">
-    <span class="lblset" id="lblset" title="was this detection correct? (the whole visit, or the box picked above)&#10;keys: f false · r real · c correct… · a accept · n or → next · b or ← back · 1–9 a box · 0 the whole visit">
+    <span class="lblset" id="lblset" title="was this detection correct? (the whole visit, or the box picked above)&#10;keys: f false · r real · c correct… · a accept · n or → next · b or ← back · m a note · 1–9 a box · 0 the whole visit">
       <span class="logged" id="logged" hidden title="what the log calls it: real means this is right, and correct… is judged against it">log: <b id="loggedname"></b></span>
       <button class="lblbtn" data-v="false" data-k="f" title="nothing there, or not an animal (f)">&times; false</button>
       <button class="lblbtn" data-v="real" data-k="r" title="the log&rsquo;s name is right (r)">&check; real</button>
@@ -336,7 +354,8 @@ const winLabel=()=>ranged()?`${$('#from').value.replace('T',' ')} \u2192 ${$('#u
 const params=()=>{const p=win();
   if($('#taxon').value)p.set('taxon',$('#taxon').value);
   if($('#camera').value)p.set('camera',$('#camera').value);
-  if($('#showhidden').checked)p.set('suppressed','1'); if($('#favonly').checked)p.set('favorites','1'); return p.toString();};
+  if($('#showhidden').checked)p.set('suppressed','1'); if($('#favonly').checked)p.set('favorites','1');
+  if($('#notesearch').value.trim())p.set('note',$('#notesearch').value.trim()); return p.toString();};
 function tick(){$('#clock').textContent=new Date().toLocaleString();}
 async function loadHealth(){try{const label=winLabel();
   const h=await (await fetch('/api/health?'+win())).json();
@@ -402,12 +421,14 @@ $('#morebtn').onclick=()=>loadVisits(true);
 $('#camera').addEventListener('change',()=>refreshUseful());
 function tileHTML(x){return `<a class="tile${x.suppressed?' sup':''}" href="#" data-id="${x.id}" data-clip="${x.clip?1:0}"`+
     ` data-verdict="${x.verdict||''}" data-sup="${x.suppressed||''}" data-fav="${x.favorite?x.favorite.kind:''}"`+
-    ` data-favat="${x.favorite&&x.favorite.clip_at!=null?x.favorite.clip_at:''}">`+
+    ` data-favat="${x.favorite&&x.favorite.clip_at!=null?x.favorite.clip_at:''}"`+
+    ` data-note="${esc(x.favorite&&x.favorite.note||'')}" data-with="${x.favorite?(x.favorite.with||[]).join(','):''}">`+
     `<img loading="lazy" src="/media/visit/${x.id}/thumb" alt="${esc(x.label)}">`+
     (x.suppressed?`<span class="badge">hidden: ${x.suppressed.replace('_',' ')}</span>`:'')+`<span class="vpill"></span>`+
     `<div class="meta"><div class="sp">${esc(x.label)}${x.max_at_once>1?' ×'+x.max_at_once:''}`+
     `</div>`+
-    `<div class="sub">${x.camera} &middot; ${(x.started||'').slice(5,16).replace('T',' ')}</div></div></a>`;}
+    `<div class="sub">${x.camera} &middot; ${(x.started||'').slice(5,16).replace('T',' ')}</div>`+
+    (x.favorite&&x.favorite.note?`<div class="note" title="${esc(x.favorite.note)}">${esc(x.favorite.note)}</div>`:'')+`</div></a>`;}
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // ---- the labels map: past visits plotted where they were boxed; click one to open it ----
 let MAPV={};  // id -> visit, for the tooltip and the viewer
@@ -561,7 +582,7 @@ async function loadLabel(id){curLabel=null; markLabel(null,''); $('#logged').hid
   try{const d=await (await fetch('/api/visit/'+id+'/label')).json(); if(String(id)!==String(curVisit))return;
     labelEditable=d.editable; curLabel=d.label; markLabel(d.label&&d.label.verdict,d.label&&d.label.species);
     $('#loggedname').textContent=d.logged||''; $('#logged').hidden=!d.logged;
-    $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.disabled=!d.editable);
+    $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.disabled=!d.editable); showFav();
   }catch(e){}}
 // A verdict, or (name given) a correction; the reply says the tag recorded.
 async function postLabel(v,species,via=VIA,name=''){const res=await fetch('/api/visit/'+curVisit+'/label',{method:'POST',
@@ -603,7 +624,7 @@ function nextUnlabelled(){const ts=[...document.querySelectorAll('#grid .tile')]
   const t=[...ts.slice(i+1),...ts.slice(0,Math.max(i,0))].find(x=>!x.dataset.verdict);
   if(t)openVisit(t); else $('#clipmeta').textContent='every visit in the grid is labelled';}
 // Keys while a visit is open (not while typing): f false, r real, c correct…, a accept the suggestion,
-// n or → next, b or ← back, 1–9 pick that box (as listed above the tags), 0 the whole visit. Tab reaches the
+// n or → next, b or ← back, m a note, 1–9 pick that box (as listed above the tags), 0 the whole visit. Tab reaches the
 // buttons, Enter or Space presses the one focused.
 const KEYS={f:'false',r:'real',c:'name'};
 document.addEventListener('keydown',e=>{if(!$('#clip').open||e.metaKey||e.ctrlKey||e.altKey||(e.target.closest&&e.target.closest('input,textarea,select')))return;
@@ -612,6 +633,7 @@ document.addEventListener('keydown',e=>{if(!$('#clip').open||e.metaKey||e.ctrlKe
   else if(k==='a'){if(!$('#sugg').hidden){e.preventDefault(); $('#suggok').click();}}
   else if(k==='n'||e.key==='ArrowRight'){e.preventDefault(); advance();}
   else if(k==='b'||e.key==='ArrowLeft'){e.preventDefault(); goBack();}
+  else if(k==='m'){e.preventDefault(); openNote();}
   else if(/^[0-9]$/.test(k)&&!$('#boxtag').hidden){const c=$('#tgts').querySelectorAll('.tgt')[+k]; if(c){e.preventDefault(); c.click();}}});
 $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.onclick=()=>{const v=b.dataset.v;
   if(v==='name'){askName(); return;}
@@ -640,12 +662,63 @@ function markFav(t){const k=t&&t.dataset.fav, b=$('#favbtn'); b.classList.toggle
   b.innerHTML=k?'&#9733;'+(k==='clip'&&t.dataset.favat!==''?' '+fmtAt(+t.dataset.favat):''):'&#9734;';
   b.disabled=!labelEditable;}
 async function toggleFav(){const t=tileOf(curVisit); if(!t||!labelEditable)return; const on=!t.dataset.fav, vid=$('#clip video');
+  const others=t.dataset.with?t.dataset.with.split(','):[];
+  if(!on&&t.dataset.note&&!confirm(others.length?'Unstar this visit? The note stays on the other '+(others.length>1?others.length+' visits':'visit')+'.'
+    :'Unstar this visit? Its note goes too: '+t.dataset.note))return;
   const kind=mode==='video'?'clip':'still', at=kind==='clip'?Math.round((vid.currentTime||0)*10)/10:null;
   try{const r=await fetch('/api/visit/'+curVisit+'/favorite',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({on,kind,clip_at:at})}); if(!r.ok)return;
-    t.dataset.fav=on?kind:''; t.dataset.favat=on&&at!=null?at:''; markFav(t);
-    const g=document.querySelector('#grid .tile[data-id="'+curVisit+'"]'); if(g&&g!==t){g.dataset.fav=t.dataset.fav;g.dataset.favat=t.dataset.favat;}}catch(e){}}
+    const d=await r.json(); setFav(curVisit,d.favorite); if(!on)others.forEach(i=>dropWith(i,curVisit));
+    showFav();}catch(e){}}
 $('#favbtn').onclick=toggleFav;
+// Notes: what happened, on a starred visit, found again by its words (the search under the filters, or
+// asking). One note can take in the visits just before and after on the same camera: an owl's catch
+// that the log split into several visits is one note, kept on each of them.
+let NOTEOPEN=false;
+function tilesOf(id){return document.querySelectorAll('.tile[data-id="'+id+'"]');}
+function setFav(id,f){tilesOf(id).forEach(t=>{t.dataset.fav=f?f.kind:''; t.dataset.favat=f&&f.clip_at!=null?f.clip_at:'';
+  t.dataset.note=f&&f.note||''; t.dataset.with=f?(f.with||[]).join(','):'';
+  let n=t.querySelector('.note'); if(t.dataset.note){if(!n){n=document.createElement('div');n.className='note';t.querySelector('.meta').appendChild(n);}
+    n.textContent=n.title=t.dataset.note;} else if(n)n.remove();});}
+// a moment's other visits, as shown elsewhere on the page: they share the note and list each other
+function syncMoment(id,f){if(!f)return; const all=[+id,...(f.with||[])];
+  (f.with||[]).forEach(o=>{const t=tilesOf(o)[0]; setFav(o,{kind:t&&t.dataset.fav||'still',clip_at:t&&t.dataset.favat!==''?+t.dataset.favat:null,
+    note:f.note,with:all.filter(x=>x!==+o)});});}
+function dropWith(id,gone){tilesOf(id).forEach(t=>{t.dataset.with=(t.dataset.with||'').split(',').filter(x=>x&&x!==String(gone)).join(',');});}
+function showFav(){const t=tileOf(curVisit); markFav(t); markNote(t);}
+function markNote(t){const note=t&&t.dataset.note||'', w=t&&t.dataset.with?t.dataset.with.split(','):[];
+  $('#favnote').hidden=!(t&&(t.dataset.fav||NOTEOPEN)); $('#notein').value=note; $('#notein').disabled=!labelEditable;
+  $('#notebefore').disabled=$('#noteafter').disabled=!labelEditable; $('#notebtn').classList.toggle('on',!!note);
+  $('#noteerr').textContent='';
+  $('#notewith').innerHTML=w.length?'also on '+w.map(i=>`<a data-id="${i}">#${i}</a>`).join(' '):'';
+  $('#notewith').querySelectorAll('a').forEach(a=>a.onclick=()=>showMoment([curVisit,...w],a.dataset.id));}
+function openNote(){if(!labelEditable)return; NOTEOPEN=true; markNote(tileOf(curVisit)); $('#notein').focus();}
+async function saveNote(){const t=tileOf(curVisit); if(!t||!labelEditable)return; const note=$('#notein').value.trim();
+  if(note===(t.dataset.note||'')&&(t.dataset.fav||!note))return;
+  try{const r=await fetch('/api/visit/'+curVisit+'/note',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({note})}); const d=await r.json();
+    if(!r.ok){$('#noteerr').textContent=d.error||'not saved'; return;}
+    setFav(curVisit,d.favorite); syncMoment(curVisit,d.favorite); showFav();}
+  catch(e){$('#noteerr').textContent='not saved: '+e;}}
+async function extendMoment(side){if(!labelEditable)return; await saveNote(); const id=curVisit;
+  try{const r=await fetch('/api/visit/'+id+'/moment',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({add:side})}); const d=await r.json(); if(String(id)!==String(curVisit))return;
+    if(!r.ok){$('#noteerr').textContent=d.error||'not added'; return;}
+    setFav(id,d.favorite); syncMoment(id,d.favorite); showFav();
+    if(d.added==null)$('#noteerr').textContent='no visit '+side+' this on this camera';}
+  catch(e){$('#noteerr').textContent='not added: '+e;}}
+// a moment's visits, oldest first, above the grid; opens the one asked for
+async function showMoment(ids,open){try{const v=await visitsById(ids.map(String));
+  v.sort((a,b)=>(a.started||'').localeCompare(b.started||''));
+  $('#askans').className='askans'; $('#askans').textContent='one note, '+v.length+' visits';
+  $('#askgrid').innerHTML=v.map(tileHTML).join('');
+  $('#askgrid').querySelectorAll('.tile').forEach(t=>t.onclick=e=>{e.preventDefault();openVisit(t);});
+  const t=$('#askgrid .tile[data-id="'+open+'"]'); if(t)openVisit(t);}catch(e){}}
+$('#notebtn').onclick=openNote;
+$('#notebefore').onclick=()=>extendMoment('before'); $('#noteafter').onclick=()=>extendMoment('after');
+$('#notein').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault(); saveNote();}
+  else if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); $('#notein').value=(tileOf(curVisit)||{dataset:{}}).dataset.note||''; $('#notein').blur();}});
+$('#notein').addEventListener('blur',()=>{if($('#notein').value.trim())saveNote();});
 // The still opens on the full frame (/frame: the saved still, else one from the clip); only if there's
 // neither (a visit still going on) does it show the thumbnail, scaled up, with no boxes. Whether there's
 // a clip comes from the visit's record, not the tile: the grid may have loaded before the clip was kept.
@@ -669,7 +742,7 @@ function goBack(){const p=BACK.pop(); if(!p)return; goingBack=true;
   finally{goingBack=false; markBack();}}
 function openVisit(t){const id=t.dataset.id;
   if(!goingBack&&LEFT&&String(LEFT.id)!==String(id)){BACK.push(LEFT); if(BACK.length>50)BACK.shift();}
-  LEFT={id, html:t.outerHTML, map:!!t.closest('#mapgrid')}; markBack(); curVisit=id; VIA=viaOf(t); AT=VIA==='link'?LINKED_AT:null; curClip=t.dataset.clip==='1'; markHidden(t); markFav(t);
+  LEFT={id, html:t.outerHTML, map:!!t.closest('#mapgrid')}; markBack(); curVisit=id; VIA=viaOf(t); AT=VIA==='link'?LINKED_AT:null; curClip=t.dataset.clip==='1'; markHidden(t); NOTEOPEN=false; markFav(t); markNote(t);
   if(t.closest('#mapgrid')){MAPSEEN.add(String(id)); if(!mapQ()&&!goingBack)qsel.value=MAPMODE;}  // from the map: next walks the map
   else if(mapQ()&&!goingBack)qsel.value='grid';
   document.querySelectorAll('.mdot.cur').forEach(d=>d.classList.remove('cur'));
@@ -963,7 +1036,7 @@ const viewOf=path=>path.indexOf('analytics')>=0?'analytics':path.indexOf('/map')
 function setView(v,push){VIEW=['analytics','map'].includes(v)?v:'feeds';
   $('#view-feeds').hidden=VIEW!=='feeds'; $('#view-analytics').hidden=VIEW!=='analytics'; $('#view-map').hidden=VIEW!=='map';
   $('#hidtoglbl').style.display=VIEW==='feeds'?'':'none';  // it filters the visits grid, which only feeds shows
-  $('#favtoglbl').style.display=VIEW==='feeds'?'':'none';
+  $('#favtoglbl').style.display=VIEW==='feeds'?'':'none'; $('#notesearch').style.display=VIEW==='feeds'?'':'none';
   $('#askbox').style.display=VIEW==='feeds'?'':'none';  // its answers show above the visits grid
   fsum(); refreshMapQ();  // the map queue is offered only on the map
   document.querySelectorAll('.tabs a[data-view]').forEach(a=>a.classList.toggle('active',a.dataset.view===VIEW));
@@ -976,12 +1049,13 @@ $('.hmode').querySelectorAll('button').forEach(b=>b.onclick=()=>{$('.hmode .on')
 // On a phone the filters fold behind one button, which says what they're set to.
 function fsum(){const sel=id=>{const e=$('#'+id); return e.value?e.options[e.selectedIndex].text:'';};
   const parts=[ranged()?winLabel():sel('since'),sel('taxon'),sel('camera')];
-  if(VIEW==='feeds'){if($('#showhidden').checked)parts.push('+ hidden'); if($('#favonly').checked)parts.push('\u2605');}
+  if(VIEW==='feeds'){if($('#showhidden').checked)parts.push('+ hidden'); if($('#favonly').checked)parts.push('\u2605');
+    if($('#notesearch').value.trim())parts.push('\u2605 \u201c'+$('#notesearch').value.trim()+'\u201d');}
   $('#ftog').textContent=parts.filter(Boolean).join(' \u00b7 ');}
 $('#ftog').onclick=()=>{const o=$('#filters').classList.toggle('open'); $('#ftog').setAttribute('aria-expanded',o);};
-['since','from','until','taxon','camera','showhidden','favonly'].forEach(id=>$('#'+id).addEventListener('change',fsum));
+['since','from','until','taxon','camera','showhidden','favonly','notesearch'].forEach(id=>$('#'+id).addEventListener('change',fsum));
 // filters are global; a change refreshes the header and whichever view is showing
-['since','from','until','taxon','camera','showhidden','favonly'].forEach(id=>$('#'+id).addEventListener('change',()=>{
+['since','from','until','taxon','camera','showhidden','favonly','notesearch'].forEach(id=>$('#'+id).addEventListener('change',()=>{
   if(id==='since'&&ranged()&&!$('#from').value){const at=d=>new Date(d-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,16);
     $('#from').value=at(Date.now()-864e5); $('#until').value=at(Date.now());}  // starts as the last 24h
   $('#range').hidden=!ranged(); listed=0; loadHealth();renderView();}));

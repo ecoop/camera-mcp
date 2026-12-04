@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS favorites (  -- visits a human starred as keepers (se
   visit_id  INTEGER PRIMARY KEY REFERENCES visits(id),
   kind      TEXT NOT NULL,       -- 'still' | 'clip': what the favourite opens on
   clip_at   REAL,                -- for 'clip': seconds into the clip where the moment is
-  note      TEXT,                -- optional
+  note      TEXT,                -- the owner's note on what happened (shared by every visit of a moment)
   at        TEXT NOT NULL        -- when it was starred (UTC ISO)
 );
 
@@ -159,11 +159,18 @@ ADDED_COLUMNS = {
     "analysis_camera_stats": {
         "thinned": "INTEGER NOT NULL DEFAULT 0",  # this camera's segments analysed at one frame (behind)
     },
+    "favorites": {
+        "moment": "INTEGER",  # the visits one note covers (an owl's catch split over several visits) share
+        # this id, the lowest of their visit ids; NULL: a star of its own
+    },
     "camera_status": {
         "view_score": "REAL",  # last moved-camera check: how well the view matched its reference, 0-1
         "view_moved_since": "TEXT",  # set while the camera looks moved; NULL otherwise
     },
 }
+
+
+NOTE_MAX = 1000  # characters kept of a note on a favourite
 
 
 def _via(via: str | None) -> str | None:
@@ -381,7 +388,8 @@ class Store:
     def set_favorite(self, visit_id: int, on: bool, kind: str = "still", clip_at: float | None = None,
                      note: str | None = None) -> None:
         """Star a visit as a favourite (on), opening on its still or on its clip at `clip_at` seconds,
-        replacing an earlier star; or unstar it. Raises ValueError for an unknown kind or visit."""
+        replacing an earlier star but keeping its note (unless `note` is given) and moment; or unstar
+        it, note and all. Raises ValueError for an unknown kind or visit."""
         if on and kind not in ("still", "clip"):
             raise ValueError("kind must be 'still' or 'clip'")
         with self._lock:
@@ -394,8 +402,74 @@ class Store:
             self._db.execute(
                 "INSERT INTO favorites (visit_id, kind, clip_at, note, at) VALUES (?, ?, ?, ?, ?)"
                 " ON CONFLICT(visit_id) DO UPDATE SET kind = excluded.kind, clip_at = excluded.clip_at,"
-                " note = excluded.note, at = excluded.at",
-                (visit_id, kind, at, (note or "").strip()[:200] or None, iso(time.time())))
+                " note = COALESCE(excluded.note, favorites.note), at = excluded.at",
+                (visit_id, kind, at, (note or "").strip()[:NOTE_MAX] or None, iso(time.time())))
+
+    def _moment(self, visit_id: int) -> list[int]:
+        """The starred visits sharing visit_id's note, in time order (just it, if it has no moment).
+        The caller holds the lock."""
+        return [r[0] for r in self._db.execute(
+            "SELECT f.visit_id FROM favorites f JOIN visits v ON v.id = f.visit_id WHERE f.visit_id = ?"
+            " OR f.moment = (SELECT moment FROM favorites WHERE visit_id = ?) ORDER BY v.started_at, v.id",
+            (visit_id, visit_id))]
+
+    def _star(self, visit_id: int) -> None:
+        """Star a visit (on its still) unless it is already. The caller holds the lock."""
+        if self._db.execute("SELECT 1 FROM visits WHERE id = ?", (visit_id,)).fetchone() is None:
+            raise ValueError(f"no visit {visit_id}")
+        self._db.execute("INSERT OR IGNORE INTO favorites (visit_id, kind, at) VALUES (?, 'still', ?)",
+                         (visit_id, iso(time.time())))
+
+    def set_note(self, visit_id: int, note: str | None) -> list[int]:
+        """Write the note on a visit, starring it if it isn't (a note is worth keeping), and on every
+        visit of its moment; a blank note clears it (the stars stay). Returns the moment's visits.
+        Raises ValueError for an unknown visit."""
+        note = (note or "").strip()[:NOTE_MAX] or None
+        with self._lock:
+            self._star(visit_id)
+            moment = self._moment(visit_id)
+            self._db.execute(f"UPDATE favorites SET note = ? WHERE visit_id IN ({','.join('?' * len(moment))})",
+                             (note, *moment))
+            return moment
+
+    def extend_moment(self, visit_id: int, side: str) -> int | None:
+        """Add the camera's next visit before (side "before") or after ("after") visit_id's moment to
+        it: both starred (if they aren't), sharing the note. A visit in another moment brings that
+        moment along. Returns the visit added, or None if there's none on that side. Raises ValueError
+        for an unknown visit or side, or when the neighbour already has a different note of its own
+        (merge them by hand)."""
+        if side not in ("before", "after"):
+            raise ValueError("side must be before or after")
+        with self._lock:
+            got = self._db.execute("SELECT camera FROM visits WHERE id = ?", (visit_id,)).fetchone()
+            if got is None:
+                raise ValueError(f"no visit {visit_id}")
+            camera, moment = got[0], self._moment(visit_id) or [visit_id]  # not starred yet: just it
+            first, last = moment[0], moment[-1]
+            if side == "before":
+                row = self._db.execute(
+                    "SELECT id FROM visits WHERE camera = ? AND (started_at, id) < (SELECT started_at, id FROM"
+                    " visits WHERE id = ?) ORDER BY started_at DESC, id DESC LIMIT 1", (camera, first)).fetchone()
+            else:
+                row = self._db.execute(
+                    "SELECT id FROM visits WHERE camera = ? AND (started_at, id) > (SELECT started_at, id FROM"
+                    " visits WHERE id = ?) ORDER BY started_at, id LIMIT 1", (camera, last)).fetchone()
+            if row is None:
+                return None
+            other = row[0]
+            notes = {r[0] for r in self._db.execute(
+                f"SELECT note FROM favorites WHERE visit_id IN ({','.join('?' * len(moment))})", moment)}
+            theirs = self._db.execute("SELECT note FROM favorites WHERE visit_id = ?", (other,)).fetchone()
+            note = next((n for n in notes if n), None)
+            if theirs and theirs[0] and note and theirs[0] != note:
+                raise ValueError(f"visit {other} has a note of its own: merge the two notes by hand first")
+            self._star(visit_id)
+            self._star(other)
+            joined = moment + [i for i in self._moment(other) if i not in moment]
+            note = note or (theirs[0] if theirs else None)
+            self._db.execute(f"UPDATE favorites SET moment = ?, note = ? WHERE visit_id IN ({','.join('?' * len(joined))})",
+                             (min(joined), note, *joined))
+            return other
 
     def visits_without_night(self, limit: int = 500) -> list[tuple[int, str]]:
         """(id, thumbnail) of saved visits whose day/night isn't recorded yet (logged before it was)."""

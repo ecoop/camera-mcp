@@ -38,7 +38,8 @@ def routes(ctx: Context) -> list[Route]:
                                taxon=q.get("taxon") or None, limit=int(q.get("limit", 60)),
                                before_id=int(q["before"]) if q.get("before") else None,  # ?before=<id>: the next page
                                include_suppressed=q.get("suppressed") == "1",  # ?suppressed=1: the gate's hidden visits too
-                               favorites_only=q.get("favorites") == "1"))  # ?favorites=1: starred ones, from any time
+                               favorites_only=q.get("favorites") == "1",  # ?favorites=1: starred ones, from any time
+                               note=q.get("note") or None))  # ?note=owl rat: starred ones whose note has these words
 
     def api_visits_by_id(request: Request):
         """?ids=15779,13818: those visits, in that order, from any time (the ask box's #<number> and an

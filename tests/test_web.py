@@ -867,6 +867,41 @@ def test_the_viewer_tags_single_boxes_and_names_species(client):
     assert '<datalist id="spplist">' in page and client.get("/api/labels/species").json() == {"species": []}
 
 
+def test_notes_are_written_extended_and_searched_from_the_viewer(tmp_path, monkeypatch):
+    """POST /api/visit/{id}/note stars the visit and keeps the note; /moment adds the camera's next
+    visit (null when there's none); ?note= finds them by words; editing off refuses both."""
+    import time
+    from camera_mcp.config import Camera
+    from camera_mcp.store import Store
+    from camera_mcp.visits import Visit
+    from camera_mcp.web import build_app
+    store = Store(tmp_path / "monitor.db")
+    for i in range(2):
+        v = Visit("fence", "animal", start=time.time() - 300 + i * 60, last_seen=time.time() - 290 + i * 60, frames=1)
+        v.votes[("animal", "")] = 1.0
+        store.add_visit(v, model="m", thumbnail=None, clip=None)
+    store.close()
+    c = starlette_testclient.TestClient(build_app({"fence": Camera("fence", "f.mp4")}, tmp_path, None))
+    r = c.post("/api/visit/1/note", json={"note": "raccoon wipes itself on the camera"})
+    assert r.status_code == 200 and r.json()["favorite"]["note"] == "raccoon wipes itself on the camera"
+    r = c.post("/api/visit/1/moment", json={"add": "after"})
+    assert r.json()["added"] == 2 and r.json()["favorite"]["with"] == [2]
+    assert c.post("/api/visit/1/moment", json={"add": "before"}).json()["added"] is None
+    assert c.post("/api/visit/1/moment", json={"add": "up"}).status_code == 400
+    assert c.post("/api/visit/9/note", json={"note": "x"}).status_code == 404
+    assert c.post("/api/visit/1/note", json={"note": 5}).status_code == 400
+    found = c.get("/api/visits?note=camera%20RACCOON").json()["visits"]
+    assert [v["id"] for v in found] == [2, 1] and found[0]["favorite"]["with"] == [1]
+    assert c.get("/api/visits?note=skunk").json()["visits"] == []
+    page = c.get("/").text
+    assert 'id="notein"' in page and 'id="notesearch"' in page and "p.set('note'" in page
+    assert "else if(k==='m'){e.preventDefault(); openNote();}" in page and 'data-note="${esc(' in page
+    monkeypatch.setenv("CAMERA_MCP_WEB_READONLY", "1")
+    ro = starlette_testclient.TestClient(build_app({"fence": Camera("fence", "f.mp4")}, tmp_path, None))
+    assert ro.post("/api/visit/1/note", json={"note": "x"}).status_code == 403
+    assert ro.post("/api/visit/1/moment", json={"add": "after"}).status_code == 403
+
+
 def test_favourites_can_be_starred_from_the_viewer_and_filtered(tmp_path):
     """POST /api/visit/{id}/favorite stars (still, or clip at a moment) and unstars; ?favorites=1 lists
     them; the page has the star, the tile mark, the filter, and opens a favourite clip at its moment."""
@@ -875,9 +910,9 @@ def test_favourites_can_be_starred_from_the_viewer_and_filtered(tmp_path):
     _one_visit(tmp_path)
     c = starlette_testclient.TestClient(build_app({"fence": Camera("fence", "f.mp4")}, tmp_path, None))
     r = c.post("/api/visit/1/favorite", json={"on": True, "kind": "clip", "clip_at": 7.5})
-    assert r.status_code == 200 and r.json()["favorite"] == {"kind": "clip", "clip_at": 7.5}
+    assert r.status_code == 200 and r.json()["favorite"] == {"kind": "clip", "clip_at": 7.5, "note": None, "with": []}
     (v,) = c.get("/api/visits?favorites=1&since=2h").json()["visits"]
-    assert v["id"] == 1 and v["favorite"] == {"kind": "clip", "clip_at": 7.5}
+    assert v["id"] == 1 and v["favorite"] == {"kind": "clip", "clip_at": 7.5, "note": None, "with": []}
     assert c.post("/api/visit/1/favorite", json={"on": True, "kind": "gif"}).status_code == 400
     assert c.post("/api/visit/999/favorite", json={"on": True}).status_code == 404
     assert c.post("/api/visit/1/favorite", json={"on": False}).status_code == 200
