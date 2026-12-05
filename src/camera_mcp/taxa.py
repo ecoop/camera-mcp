@@ -70,7 +70,22 @@ def parse_prediction(prediction: str, score: float) -> Label:
         return Label("animal", "", score)  # the detector found something the classifier can't name
     if name == "human":
         return Label("person", PERSON.taxonomy, score)
-    return Label(name, taxonomy, score)
+    return Label(name or _rank_name(parts[1:6]), taxonomy, score)
+
+
+def _rank_name(ranks: list[str]) -> str:
+    """A name for a taxon SpeciesNet gives none (some of its roll-ups, such as the crocodile family),
+    in its own style: "crocodylidae family", "pekania species" (a genus), or the binomial."""
+    cls, order, family, genus, species = (ranks + [""] * 5)[:5]
+    if species:
+        return f"{genus} {species}"
+    if genus:
+        return f"{genus} species"
+    if family:
+        return f"{family} family"
+    if order:
+        return f"{order} order"
+    return CLASS_NAMES.get(cls, cls or "animal")
 
 
 def group_of(taxonomy: str) -> str | None:

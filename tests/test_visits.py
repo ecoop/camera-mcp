@@ -37,6 +37,12 @@ def test_parse_prediction():
     assert parse_prediction("uuid;no cv result;no cv result;no cv result;no cv result;no cv result;no cv result",
                             0.9).name == "animal"
     assert parse_prediction("uuid;mammalia;primates;hominidae;homo;sapiens;human", 0.8).name == "person"
+    # some SpeciesNet roll-ups carry no common name: name them from the rank they stop at
+    assert parse_prediction("uuid;reptilia;crocodylia;crocodylidae;;;", 0.7) == Label(
+        "crocodylidae family", "reptilia;crocodylia;crocodylidae;;", 0.7)
+    assert parse_prediction("uuid;mammalia;carnivora;mustelidae;pekania;;", 0.7).name == "pekania species"
+    assert parse_prediction("uuid;aves;galliformes;phasianidae;lophura;inornata;", 0.7).name == "lophura inornata"
+    assert parse_prediction("uuid;reptilia;;;;;", 0.7).name == "reptile"
 
 
 @pytest.mark.parametrize("taxonomy, group", [
