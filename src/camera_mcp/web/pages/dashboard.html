@@ -75,6 +75,12 @@
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--frame);color:var(--ink);
   max-width:92vw;padding:0}
 .stage{position:relative;overflow:hidden;max-width:86vw;max-height:76vh;background:#000;border-radius:12px 12px 0 0;touch-action:none}
+.livehead{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.livehead select{font-family:var(--mono);font-size:.7rem;background:var(--frame);color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:.12rem .3rem;text-transform:none}
+.livehead .slow{text-transform:none;color:var(--muted)}
+#live .tile{cursor:zoom-in}
+#livebig img{display:block;width:min(86vw,1280px);aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:12px 12px 0 0}
+#livebig .meta{font-family:var(--mono);font-size:.75rem;color:var(--muted);padding:.4rem .7rem}
 .stage.pan{cursor:grab} .stage.panning{cursor:grabbing}
 .pz{position:relative;transform-origin:0 0;line-height:0;will-change:transform}
 .pz img,.pz video{display:block;max-width:86vw;max-height:76vh}
@@ -253,7 +259,11 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty" style="display:none">No visits in this window.</div>
   <div class="more" id="more" hidden><span id="morenote"></span> <button class="lblbtn" id="morebtn">load more</button></div>
-  <div class="sect">Live</div>
+  <div class="sect livehead"><span>Live</span>
+    <select id="liverate" title="how often the tiles on screen show a new picture; only tiles you can see are played">
+      <option value="1">1 picture a second</option><option value="5">5 pictures a second</option>
+      <option value="0">a still every 2 minutes</option></select>
+    <span class="slow" id="liveslow"></span></div>
   <div class="grid" id="live"></div>
   <div class="sect" style="display:flex;justify-content:space-between;align-items:center;gap:.4rem 1rem;flex-wrap:wrap">
     <span>At a glance</span>
@@ -305,6 +315,8 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
   <div class="chart vtl" id="vtl"></div>
 </section>
 <div class="vtip" id="vtip"></div>
+<dialog id="livebig"><button class="clipx" id="livebigclose" aria-label="close">&times;</button>
+  <img id="livebigimg" alt="live view"><div class="meta" id="livebigmeta"></div></dialog>
 <dialog id="clip"><div class="stage pan" id="stage"><button class="clipx" id="clipclose" aria-label="close">&times;</button><button class="clipx clipfull" id="fullbtn" aria-label="full screen" title="fill the window (tags and all); again to shrink">&#10530;</button><div class="pz" id="pz">
     <img id="still" alt="frame">
     <video controls style="display:none"></video>
@@ -383,21 +395,57 @@ async function loadCameras(){const cs=await (await fetch('/api/cameras')).json()
   $('#chartcam').insertAdjacentHTML('beforeend',opts);
   $('#live').innerHTML=cs.filter(c=>c.enabled&&c.stream).map(c=>`<a class="tile" data-cam="${c.name}"><img src="${BLANK}" alt="${c.name}">`+
     `<div class="meta"><span class="sp">${c.name}</span> <span class="sub"></span></div></a>`).join('');
-  liveDue();}
-// LIVE: each camera's picture now, refreshed every LIVE_EVERY while the feeds view is on screen (it used
-// to load once, so a page opened by day kept showing daylight at night). Each refresh opens every
-// camera's stream once, so not more often. A picture is swapped in only once the new one has loaded.
+  liveSync();}
+// LIVE: each camera now. At 1 or 5 pictures a second (the picker, remembered in this browser) a tile
+// plays its camera's low-resolution stream (/api/live, MJPEG) only while it is on screen, the feeds view
+// is showing and the tab is visible: anything else drops the connection, which stops the camera's feed
+// on the server. A tile that stops keeps its last picture. While detection is behind, the server gives
+// way and sends a picture every few seconds (#liveslow says so). "A still every 2 minutes" is the old
+// way: one snapshot per camera every LIVE_EVERY. Clicking a tile opens that camera large, at 5 a second.
 const LIVE_EVERY=120000, BLANK='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';  // until the first picture
-let liveAt=0;
-function refreshLive(){const tiles=document.querySelectorAll('#live .tile'); if(!tiles.length)return;
+let liveAt=0, LIVERATE='1';
+try{const r=localStorage.getItem('liveRate'); if(['0','1','5'].includes(r))LIVERATE=r;}catch(e){}
+$('#liverate').value=LIVERATE;
+const ONSCREEN=new Set();
+const liveObs=new IntersectionObserver(es=>{es.forEach(e=>{e.isIntersecting?ONSCREEN.add(e.target):ONSCREEN.delete(e.target);}); liveSync();});
+function liveOn(){return VIEW==='feeds'&&document.visibilityState==='visible';}
+const stamp=sub=>{sub.dataset.at=new Date().toTimeString().slice(0,8); sub.textContent='· '+sub.dataset.at;};
+function liveTiles(){const tiles=document.querySelectorAll('#live .tile');
+  tiles.forEach(t=>{if(!t.dataset.obs){t.dataset.obs='1'; liveObs.observe(t); t.onclick=e=>{e.preventDefault(); openLiveBig(t.dataset.cam);};
+    const img=t.querySelector('img'); img.onload=()=>{if(img.dataset.play)t.querySelector('.sub').textContent='· live';};}});
+  return tiles;}
+function liveSync(){const tiles=liveTiles(), rate=LIVERATE;
+  tiles.forEach(t=>{const img=t.querySelector('img'), cam=encodeURIComponent(t.dataset.cam);
+    const want=rate!=='0'&&liveOn()&&ONSCREEN.has(t)&&!$('#livebig').open;
+    if(want&&img.dataset.play!==rate){img.dataset.play=rate; img.src='/api/live/'+cam+'?fps='+rate+'&t='+Date.now();}
+    else if(!want&&img.dataset.play){delete img.dataset.play;  // stop: show the last picture the server holds
+      const pic=new Image(); pic.onload=()=>{img.src=pic.src; stamp(t.querySelector('.sub'));}; pic.onerror=()=>{img.src=BLANK;};
+      pic.src='/api/live/'+cam+'/last?t='+Date.now(); img.src=BLANK;}});
+  if(rate==='0')liveDue(); liveStatus();}
+function refreshLive(){const tiles=liveTiles(); if(!tiles.length)return;
   liveAt=Date.now();
   tiles.forEach(t=>{const pic=new Image(), sub=t.querySelector('.sub');
-    pic.onload=()=>{t.querySelector('img').src=pic.src; sub.dataset.at=new Date().toTimeString().slice(0,5);
-      sub.textContent='\u00b7 '+sub.dataset.at;};
+    pic.onload=()=>{if(LIVERATE==='0'){t.querySelector('img').src=pic.src; stamp(sub);}};
     pic.onerror=()=>{sub.innerHTML=(sub.dataset.at?'&middot; '+sub.dataset.at+' ':'')+'&middot; <span class="bad">no picture now</span>';};
     pic.src='/api/snapshot/'+encodeURIComponent(t.dataset.cam)+'?w=480&t='+Date.now();});}
-function liveDue(){if(VIEW==='feeds'&&document.visibilityState==='visible'&&Date.now()-liveAt>=LIVE_EVERY-1000)refreshLive();}
-document.addEventListener('visibilitychange',liveDue);
+function liveDue(){if(LIVERATE==='0'&&liveOn()&&Date.now()-liveAt>=LIVE_EVERY-1000)refreshLive();}
+let liveStatusAt=0;
+async function liveStatus(){if(LIVERATE==='0'||!liveOn()){$('#liveslow').textContent=''; return;}
+  if(Date.now()-liveStatusAt<5000)return; liveStatusAt=Date.now();
+  try{const d=await (await fetch('/api/live-status')).json();
+    $('#liveslow').textContent=d.behind?'detection is catching up: a picture every '+d.slow_every+' s for now':'';
+    document.querySelectorAll('#live .tile').forEach(t=>{const f=d.feeds[t.dataset.cam], sub=t.querySelector('.sub');
+      if(f&&f.error&&t.querySelector('img').dataset.play)sub.innerHTML='&middot; <span class="bad">no picture now</span>';});
+  }catch(e){}}
+setInterval(liveStatus,10000);
+$('#liverate').onchange=()=>{LIVERATE=$('#liverate').value; try{localStorage.setItem('liveRate',LIVERATE);}catch(e){}
+  liveAt=0; liveSync();};
+function openLiveBig(cam){const d=$('#livebig'); if(d.open)return;
+  $('#livebigmeta').textContent=cam+' · live, 5 pictures a second (the low-resolution stream)';
+  d.showModal(); liveSync(); $('#livebigimg').src='/api/live/'+encodeURIComponent(cam)+'?fps=5&t='+Date.now();}
+$('#livebigclose').onclick=()=>$('#livebig').close();
+$('#livebig').addEventListener('close',()=>{$('#livebigimg').src=BLANK; liveSync();});
+document.addEventListener('visibilitychange',liveSync);
 async function loadSpecies(){try{const r=await (await fetch('/api/species')).json();
   $('#taxon').insertAdjacentHTML('beforeend',(r.species||[]).map(s=>`<option value="${s}">${s}</option>`).join(''));
   }catch(e){}}
@@ -1031,7 +1079,7 @@ $('#featsel').onchange=()=>{try{localStorage.setItem('feat',$('#featsel').value)
 
 // ---- two views (feeds / analytics), bookmarkable at / and /analytics ----
 let VIEW='feeds';
-function renderView(){if(VIEW==='analytics'){loadStats();loadTimeline();loadHeatmap();}else if(VIEW==='map'){loadMap();}else{loadVisits();loadFeatured();liveDue();}}
+function renderView(){if(VIEW==='analytics'){loadStats();loadTimeline();loadHeatmap();}else if(VIEW==='map'){loadMap();}else{loadVisits();loadFeatured();liveDue();} liveSync();}
 const viewOf=path=>path.indexOf('analytics')>=0?'analytics':path.indexOf('/map')>=0?'map':'feeds';
 function setView(v,push){VIEW=['analytics','map'].includes(v)?v:'feeds';
   $('#view-feeds').hidden=VIEW!=='feeds'; $('#view-analytics').hidden=VIEW!=='analytics'; $('#view-map').hidden=VIEW!=='map';
