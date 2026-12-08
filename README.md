@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-07_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -391,6 +391,16 @@ old reference:
 ```bash
 .venv/bin/camera-monitor --reset-view east_fence
 ```
+
+## Live tiles
+
+The dashboard's **Live** row shows each camera now. The picker beside it plays the tiles at 1 or 5
+pictures a second, from each camera's low-resolution stream (640x360 on a Tapo), or falls back to a
+still every 2 minutes. Only tiles on screen play, and only while the feeds view is showing in a
+visible tab: one ffmpeg per watched camera, shared by every viewer, at low CPU priority, stopped a
+few seconds after the last viewer goes. Click a tile to see that camera larger at 5 a second.
+Detection comes first: while the analysis queue is behind (more than 8 segments waiting), the tiles
+drop to one picture every 10 seconds and say so.
 
 ## Labels map
 

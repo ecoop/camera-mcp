@@ -9,14 +9,14 @@ from pathlib import Path
 from starlette.applications import Starlette
 
 from camera_mcp.config import ConfigError, default_config_path, default_data_dir, load_cameras, load_site
-from camera_mcp.web import askbox, media, pages, tags, visits, zones
+from camera_mcp.web import askbox, live, media, pages, tags, visits, zones
 from camera_mcp.web.context import Context
 
 
 def build_app(cameras: dict, data_dir: Path, site=None, config: Path | None = None) -> Starlette:
     ctx = Context(cameras, data_dir, site, config)
     return Starlette(routes=[*pages.routes(ctx), *visits.routes(ctx), *askbox.routes(ctx), *zones.routes(ctx),
-                             *media.routes(ctx), *tags.routes(ctx)])
+                             *media.routes(ctx), *tags.routes(ctx), *live.routes(ctx)])
 
 
 def main(argv: list[str] | None = None) -> None:
