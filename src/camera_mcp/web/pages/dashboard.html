@@ -155,6 +155,10 @@ dialog .vmeta a{color:var(--accent);cursor:pointer}
 /* the time window as a from-to range, and "load more" under the visits grid (it shows LIMIT at a time) */
 .range{display:inline-flex;align-items:center;gap:.25rem;font-family:var(--mono);font-size:.78rem;color:var(--muted)}
 .range[hidden]{display:none}  /* the display above would otherwise beat `hidden`: dates showing, but unused */
+/* when a queue for next runs out: the viewer closes and this says why */
+#qdone{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%);z-index:20;max-width:min(36rem,92vw);padding:.55rem .9rem;
+  border-radius:8px;background:var(--frame);border:1px solid var(--good);font-family:var(--mono);font-size:.8rem;box-shadow:0 4px 16px #0005}
+#qdone[hidden]{display:none}
 .more{display:flex;align-items:center;justify-content:center;gap:.6rem;margin:.8rem 0;font-family:var(--mono);font-size:.74rem;color:var(--muted)}
 /* the labels map: one dot per visit over the camera's picture */
 .mapctl{display:inline-flex;gap:.7rem;flex-wrap:wrap;text-transform:none;letter-spacing:0;font-family:var(--mono);font-size:.72rem}
@@ -258,6 +262,7 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
     <a class="morelink" id="uselink" href="#" hidden title="tag the visits the tag model would learn most from, in that order"></a></div>
   <div class="grid" id="grid"></div>
   <div class="empty" id="empty" style="display:none">No visits in this window.</div>
+  <div id="qdone" role="status" hidden></div>
   <div class="more" id="more" hidden><span id="morenote"></span> <button class="lblbtn" id="morebtn">load more</button></div>
   <div class="sect livehead"><span>Live</span>
     <select id="liverate" title="how often the tiles on screen show a new picture; only tiles you can see are played">
@@ -539,7 +544,7 @@ function nextOnMap(){const left=mapLeft(), c=MAPV[curVisit]; let id=null;
   if(qsel.value==='mapnear'&&c){const im=$('#mapimg'), ar=im.naturalWidth?im.naturalWidth/im.naturalHeight:16/9; let best=Infinity;
     left.forEach(i=>{const v=MAPV[i], d=Math.hypot((v.x-c.x)*ar,v.y-c.y); if(d<best){best=d;id=i;}});}
   else{const i=MAPORDER.indexOf(String(curVisit)); id=[...MAPORDER.slice(i+1),...MAPORDER.slice(0,Math.max(i,0))].find(x=>left.includes(x))||null;}
-  if(!id){$('#clipmeta').textContent='every dot on this map has been opened'; return;}
+  if(!id){queueDone('every dot on this map has been opened'); return;}
   openMapDot(id);}
 document.querySelectorAll('.mv,.mdn').forEach(c=>c.onchange=()=>{if(VIEW==='map')loadMap();});
 // zoom & pan the map: the picture and dots scale together; dots are counter-scaled (--iz) so they grow
@@ -670,7 +675,11 @@ qsel.onchange=()=>{if(mapQ())MAPMODE=qsel.value; try{localStorage.setItem(QKEY,q
 function advance(){if(mapQ())nextOnMap(); else if(qsel.value==='useful')nextUseful(); else if(qsel.value==='boxes')nextBoxToTag(); else nextUnlabelled();}
 function nextUnlabelled(){const ts=[...document.querySelectorAll('#grid .tile')], i=ts.indexOf(tileOf(curVisit));
   const t=[...ts.slice(i+1),...ts.slice(0,Math.max(i,0))].find(x=>!x.dataset.verdict);
-  if(t)openVisit(t); else $('#clipmeta').textContent='every visit in the grid is labelled';}
+  if(t)openVisit(t); else queueDone('every visit in the grid is tagged'+
+    (!$('#more').hidden&&!$('#morebtn').hidden?' — "load more" under it has older ones':''));}
+// A queue with nothing left: close the viewer (the tag just set is kept) and say so on the page.
+function queueDone(msg){if($('#clip').open)$('#clip').close(); const n=$('#qdone'); n.textContent=msg; n.hidden=false;
+  clearTimeout(queueDone.t); queueDone.t=setTimeout(()=>n.hidden=true,8000);}
 // Keys while a visit is open (not while typing): f false, r real, c correct…, a accept the suggestion,
 // n or → next, b or ← back, m a note, 1–9 pick that box (as listed above the tags), 0 the whole visit. Tab reaches the
 // buttons, Enter or Space presses the one focused.
@@ -788,7 +797,7 @@ function goBack(){const p=BACK.pop(); if(!p)return; goingBack=true;
     else if(p.map&&MAPV[p.id])openMapDot(p.id);
     else{const q=$('#queuegrid'); q.innerHTML=p.html; openVisit(q.querySelector('.tile'));}}
   finally{goingBack=false; markBack();}}
-function openVisit(t){const id=t.dataset.id;
+function openVisit(t){const id=t.dataset.id; $('#qdone').hidden=true;
   if(!goingBack&&LEFT&&String(LEFT.id)!==String(id)){BACK.push(LEFT); if(BACK.length>50)BACK.shift();}
   LEFT={id, html:t.outerHTML, map:!!t.closest('#mapgrid')}; markBack(); curVisit=id; VIA=viaOf(t); AT=VIA==='link'?LINKED_AT:null; curClip=t.dataset.clip==='1'; markHidden(t); NOTEOPEN=false; markFav(t); markNote(t);
   if(t.closest('#mapgrid')){MAPSEEN.add(String(id)); if(!mapQ()&&!goingBack)qsel.value=MAPMODE;}  // from the map: next walks the map
@@ -878,7 +887,7 @@ async function refreshBoxQueue(){const b=$('#qopt-boxes');
     BOXQ=d.visits||[]; const left=BOXQ.filter(v=>String(v.id)!==String(curVisit)).length;
     b.textContent='boxes to tag ('+left+')';}catch(e){}}
 function nextBoxToTag(){const v=(BOXQ||[]).find(x=>String(x.id)!==String(curVisit));
-  if(!v){$('#clipmeta').textContent='no boxes left to tag'; return;}
+  if(!v){queueDone('no boxes left to tag'); return;}
   QVIA='boxes'; const g=$('#queuegrid'); g.innerHTML=tileHTML(v); openVisit(g.querySelector('.tile'));}
 // The tag model (tagmodel.suggest): a visit's suggested group, how sure, and the log's name when it
 // differs; accept records the tag it implies (tagmodel.accept_label) and moves on like any tag.
@@ -898,7 +907,7 @@ async function refreshUseful(){try{const cam=$('#camera').value;
     $('#qopt-useful').textContent='most useful ('+left+')';
     $('#uselink').innerHTML='most useful to tag ('+(d.count||0)+') &rsaquo;'; $('#uselink').hidden=!d.count;}catch(e){}}
 async function nextUseful(){await refreshUseful(); const v=USEQ.find(x=>String(x.id)!==String(curVisit));
-  if(!v){$('#clipmeta').textContent='nothing left in the most-useful queue'; return;}
+  if(!v){queueDone('nothing left in the most-useful queue'); return;}
   QVIA='queue'; const g=$('#queuegrid'); g.innerHTML=tileHTML(v); openVisit(g.querySelector('.tile'));}
 $('#uselink').onclick=e=>{e.preventDefault(); curVisit=null; qsel.value='useful'; qsel.onchange(); nextUseful();};
 // a click (not a drag) on the still picks the smallest box under it, with a little slack for tiny boxes
