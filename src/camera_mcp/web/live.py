@@ -1,12 +1,15 @@
 # Copyright (c) 2026 Eric Cooper.
-"""Live video for the dashboard's LIVE tiles: each camera's low-resolution stream as MJPEG, only
-while someone is watching it.
+"""Live video for the dashboard's LIVE tiles: each camera's low-resolution stream, only while
+someone is watching it.
 
 One ffmpeg per camera, shared by every viewer of that camera, reads the camera's low-resolution
-stream (a Tapo's /stream2, 640x360) and writes JPEGs at FEED_FPS; each viewer is sent the newest one
-at its own rate. The ffmpeg starts with the first viewer and stops GRACE seconds after the last one
-leaves (a browser drops the connection when the tile scrolls away, the tab is hidden or the page
-closes), so nothing is decoded for nobody. It runs at low CPU priority.
+stream (a Tapo's /stream2, 640x360) and writes JPEGs at FEED_FPS. The tiles fetch the newest one at
+a time (/frame, answered at once); a fetch keeps the feed running for LEASE seconds. They must not
+hold a connection open each: a browser allows six to one site, so six cameras playing as streams
+left nothing for the rest of the page. The big view, one at a time, plays the MJPEG stream. The
+ffmpeg starts with the first viewer and stops GRACE seconds after the last one leaves (a stream's
+connection drops, or a tile stops fetching: scrolled away, tab hidden, page closed), so nothing is
+decoded for nobody. It runs at low CPU priority.
 
 Detection comes first: while the monitor's analysis queue is behind (more than BEHIND segments
 waiting, as its latest analysis_stats sample says), the ffmpeg is stopped and each camera's picture
@@ -33,6 +36,7 @@ from camera_mcp.times import epoch
 
 FEED_FPS = 5  # what the shared ffmpeg writes; a viewer asks for this or less
 RATES = (1, 5)  # frames per second a viewer may ask for
+LEASE = 3.0  # seconds a /frame fetch counts as someone watching (tiles fetch at least once a second)
 GRACE = 5.0  # seconds an unwatched feed keeps running (a quick reload or rate change reuses it)
 BEHIND = 8  # queued segments beyond which live video gives way to detection (the monitor's BACKLOG)
 STATS_FRESH = 180.0  # an analysis_stats sample older than this says nothing about now
@@ -92,7 +96,8 @@ class Feed:
         self.at = 0.0  # when self.jpeg arrived
         self.error: str | None = None
         self.slow = False  # true while detection is behind: a picture every SLOW_EVERY seconds
-        self.viewers = 0
+        self.viewers = 0  # open streams
+        self.polled = 0.0  # the last /frame fetch
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._proc: subprocess.Popen | None = None
@@ -100,16 +105,28 @@ class Feed:
     def join(self) -> None:
         with self._lock:
             self.viewers += 1
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._run, name=f"live-{self.camera.name}", daemon=True)
-                self._thread.start()
+            self._start()
+
+    def _start(self) -> None:
+        if self._thread is None:  # (with the lock held)
+            self._thread = threading.Thread(target=self._run, name=f"live-{self.camera.name}", daemon=True)
+            self._thread.start()
+
+    def touch(self) -> None:
+        """A /frame fetch: watched for LEASE seconds from now."""
+        with self._lock:
+            self.polled = time.time()
+            self._start()
+
+    def watched(self) -> bool:
+        return self.viewers > 0 or time.time() - self.polled < LEASE
 
     def leave(self) -> None:
         with self._lock:
             self.viewers = max(0, self.viewers - 1)
 
     def status(self) -> dict:
-        return {"watching": self.viewers, "slow": self.slow, "error": self.error,
+        return {"watching": self.viewers + (time.time() - self.polled < LEASE), "slow": self.slow, "error": self.error,
                 "age": round(time.time() - self.at, 1) if self.at else None}
 
     def _run(self) -> None:
@@ -117,7 +134,7 @@ class Feed:
         try:
             while True:
                 with self._lock:
-                    if self.viewers:
+                    if self.watched():
                         idle_since = None
                     elif idle_since is None:
                         idle_since = time.time()
@@ -138,7 +155,7 @@ class Feed:
     def _wait(self, seconds: float) -> None:
         """Sleep up to `seconds`, cut short once nobody is watching."""
         end = time.time() + seconds
-        while time.time() < end and self.viewers:
+        while time.time() < end and self.watched():
             time.sleep(0.25)
 
     def _store(self, jpeg: bytes) -> None:
@@ -250,6 +267,19 @@ def routes(ctx) -> list[Route]:
         return StreamingResponse(frames(), media_type=f"multipart/x-mixed-replace; boundary={BOUNDARY.decode()}",
                                  headers={"Cache-Control": "no-store"})
 
+    def frame(request):
+        """The newest live picture, at once (204 until the first arrives); fetching keeps the feed
+        running for LEASE seconds. The tiles play by fetching this over and over."""
+        cam = camera_of(request)
+        if cam is None:
+            return Response(status_code=404)
+        feed = feeds.get(cam.name)
+        feed.touch()
+        if not feed.jpeg:
+            return Response(status_code=204, headers={"Cache-Control": "no-store"})
+        return Response(feed.jpeg, media_type="image/jpeg",
+                        headers={"Cache-Control": "no-store", "X-Live-Slow": "1" if feed.slow else "0"})
+
     def last(request):
         """The newest live picture already held (a tile that stops playing shows it); 404 if none."""
         cam = camera_of(request)
@@ -265,6 +295,7 @@ def routes(ctx) -> list[Route]:
 
     return [
         Route("/api/live/{camera}", live),
+        Route("/api/live/{camera}/frame", frame),
         Route("/api/live/{camera}/last", last),
         Route("/api/live-status", status),
     ]

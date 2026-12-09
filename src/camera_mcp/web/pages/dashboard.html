@@ -402,9 +402,11 @@ async function loadCameras(){const cs=await (await fetch('/api/cameras')).json()
     `<div class="meta"><span class="sp">${c.name}</span> <span class="sub"></span></div></a>`).join('');
   liveSync();}
 // LIVE: each camera now. At 1 or 5 pictures a second (the picker, remembered in this browser) a tile
-// plays its camera's low-resolution stream (/api/live, MJPEG) only while it is on screen, the feeds view
-// is showing and the tab is visible: anything else drops the connection, which stops the camera's feed
-// on the server. A tile that stops keeps its last picture. While detection is behind, the server gives
+// plays its camera's low-resolution stream only while it is on screen, the feeds view is showing and the
+// tab is visible, by fetching the newest picture (/api/live/<cam>/frame) at that rate; once it stops
+// fetching, the camera's feed stops on the server. One fetch at a time, never a stream per tile: a
+// browser allows six connections to one site, and six streams left none for the rest of the page.
+// A tile that stops keeps its last picture. While detection is behind, the server gives
 // way and sends a picture every few seconds (#liveslow says so). "A still every 2 minutes" is the old
 // way: one snapshot per camera every LIVE_EVERY. Clicking a tile opens that camera large, at 5 a second.
 const LIVE_EVERY=120000, BLANK='data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';  // until the first picture
@@ -417,15 +419,25 @@ function liveOn(){return VIEW==='feeds'&&document.visibilityState==='visible';}
 const stamp=sub=>{sub.dataset.at=new Date().toTimeString().slice(0,8); sub.textContent='· '+sub.dataset.at;};
 function liveTiles(){const tiles=document.querySelectorAll('#live .tile');
   tiles.forEach(t=>{if(!t.dataset.obs){t.dataset.obs='1'; liveObs.observe(t); t.onclick=e=>{e.preventDefault(); openLiveBig(t.dataset.cam);};
-    const img=t.querySelector('img'); img.onload=()=>{if(img.dataset.play)t.querySelector('.sub').textContent='· live';};}});
+    const img=t.querySelector('img'); img.onload=()=>{if(img.dataset.prev){URL.revokeObjectURL(img.dataset.prev); delete img.dataset.prev;}
+      if(img.dataset.play)t.querySelector('.sub').textContent='· live';};}});
   return tiles;}
+// Play a tile: fetch its camera's newest picture, show it, wait out the rest of 1/rate, again, until
+// liveSync stops it (or plays it at another rate: a new token ends the old loop).
+const PLAYING=new Map();
+function playTile(t,rate){const token={}, img=t.querySelector('img'), cam=encodeURIComponent(t.dataset.cam);
+  PLAYING.set(t,token); img.dataset.play=rate;
+  (async()=>{while(PLAYING.get(t)===token){const t0=Date.now();
+    try{const r=await fetch('/api/live/'+cam+'/frame',{cache:'no-store'});
+      if(r.status===200){const b=await r.blob();
+        if(PLAYING.get(t)===token){if(img.src.startsWith('blob:'))img.dataset.prev=img.src; img.src=URL.createObjectURL(b);}}}catch(e){}
+    await new Promise(res=>setTimeout(res,Math.max(100,1000/(+rate)-(Date.now()-t0))));}})();}
+function stopTile(t){PLAYING.delete(t); delete t.querySelector('img').dataset.play; stamp(t.querySelector('.sub'));}
 function liveSync(){const tiles=liveTiles(), rate=LIVERATE;
-  tiles.forEach(t=>{const img=t.querySelector('img'), cam=encodeURIComponent(t.dataset.cam);
+  tiles.forEach(t=>{const img=t.querySelector('img');
     const want=rate!=='0'&&liveOn()&&ONSCREEN.has(t)&&!$('#livebig').open;
-    if(want&&img.dataset.play!==rate){img.dataset.play=rate; img.src='/api/live/'+cam+'?fps='+rate+'&t='+Date.now();}
-    else if(!want&&img.dataset.play){delete img.dataset.play;  // stop: show the last picture the server holds
-      const pic=new Image(); pic.onload=()=>{img.src=pic.src; stamp(t.querySelector('.sub'));}; pic.onerror=()=>{img.src=BLANK;};
-      pic.src='/api/live/'+cam+'/last?t='+Date.now(); img.src=BLANK;}});
+    if(want&&img.dataset.play!==rate)playTile(t,rate);
+    else if(!want&&img.dataset.play)stopTile(t);});  // it keeps the last picture it showed
   if(rate==='0')liveDue(); liveStatus();}
 function refreshLive(){const tiles=liveTiles(); if(!tiles.length)return;
   liveAt=Date.now();

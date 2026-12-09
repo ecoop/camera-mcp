@@ -400,7 +400,9 @@ The dashboard's **Live** row shows each camera now. The picker beside it plays t
 pictures a second, from each camera's low-resolution stream (640x360 on a Tapo), or falls back to a
 still every 2 minutes. Only tiles on screen play, and only while the feeds view is showing in a
 visible tab: one ffmpeg per watched camera, shared by every viewer, at low CPU priority, stopped a
-few seconds after the last viewer goes. Click a tile to see that camera larger at 5 a second.
+few seconds after the last viewer goes. A tile fetches one picture at a time rather than holding a
+stream open: browsers allow six connections to one site, and six streams left none for the rest of
+the page. Click a tile to see that camera larger at 5 a second (that view is a stream).
 Detection comes first: while the analysis queue is behind (more than 8 segments waiting), the tiles
 drop to one picture every 10 seconds and say so.
 
