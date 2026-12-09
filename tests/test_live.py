@@ -87,3 +87,23 @@ def test_live_routes(tmp_path):
     assert c.get("/api/live/fence/last").status_code == 404  # nobody has watched it yet
     d = c.get("/api/live-status").json()
     assert d == {"behind": False, "slow_every": live.SLOW_EVERY, "feeds": {}}
+
+
+def test_a_tile_fetching_frames_keeps_the_feed_running_only_while_it_fetches(tmp_path, monkeypatch):
+    monkeypatch.setattr(live, "LEASE", 0.6)
+    monkeypatch.setattr(live, "GRACE", 0.2)
+    c = starlette_testclient.TestClient(build_app({"fence": Camera("fence", str(_clip(tmp_path)))}, tmp_path, None))
+    assert c.get("/api/live/nope/frame").status_code == 404
+    got = None
+    end = time.time() + 15
+    while time.time() < end:  # answered at once: nothing yet (204), then the newest picture
+        r = c.get("/api/live/fence/frame")
+        assert r.status_code in (200, 204) and r.elapsed.total_seconds() < 1
+        if r.status_code == 200:
+            got = r
+            break
+        time.sleep(0.1)
+    assert got is not None and got.content.startswith(b"\xff\xd8") and got.headers["x-live-slow"] == "0"
+    assert c.get("/api/live-status").json()["feeds"]["fence"]["watching"] == 1
+    assert _until(lambda: c.get("/api/live-status").json()["feeds"]["fence"]["watching"] == 0, 5)  # fetching stopped
+    assert c.get("/api/live/fence/last").status_code == 200  # the last picture is kept
