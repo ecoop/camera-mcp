@@ -18,6 +18,7 @@ from camera_mcp.store import VERDICTS, VIAS, Store
 from camera_mcp.web.context import Context
 
 FROM_BOXES = "from boxes"  # the note on a visit tag its boxes set
+QUICK = 6  # one-click name buttons in the visit viewer: a camera's most tagged
 
 
 def _via(body: dict) -> str:
@@ -248,11 +249,19 @@ def routes(ctx: Context) -> list[Route]:
 
     def api_tag_species(request: Request):
         """Suggestions for the tag species picker: names used in tags so far (most used first), then
-        the groups seen on this site (rat, raccoon, songbirds, ...). Any other name can be typed."""
+        the groups seen on this site (rat, raccoon, songbirds, ...). Any other name can be typed.
+        With ?camera=, also `quick`: the QUICK names most often tagged on that camera (used at least
+        twice), the viewer's one-click buttons; the site's most used where the camera has none yet."""
         used = ctx.query(history.tagged_species)
         used = [] if isinstance(used, Response) else used
         seen = [t for t in history.observed_taxa() if t not in used]
-        return JSONResponse({"species": used + seen})
+        out = {"species": used + seen}
+        cam = request.query_params.get("camera")
+        if cam:
+            here = ctx.query(history.tagged_species, camera=cam, min_count=2)
+            here = [] if isinstance(here, Response) else here
+            out["quick"] = (here or used)[:QUICK]
+        return JSONResponse(out)
 
     async def api_visit_hidden_set(request: Request):
         """Show or hide one visit by hand ({"hidden": true|false}), overriding the gate or an exclusion

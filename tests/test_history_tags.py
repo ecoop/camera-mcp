@@ -164,6 +164,8 @@ def test_tag_species_and_visits_by_id(tmp_path):
     store.close()
     h = History(tmp_path / "monitor.db", {"backyard": Camera("backyard", "x")}, Site(timezone="UTC"))
     assert h.tagged_species() == ["norway rat", "house finch"]
+    assert h.tagged_species(camera="backyard", min_count=2) == ["norway rat"]  # the viewer's quick picks
+    assert h.tagged_species(camera="east_deck") == []
     got = h.visits_by_id([b, 999, a])
     assert [v["id"] for v in got] == [b, a] and got[0]["verdict"] == "real" and "clip" in got[0]
     assert set(got[0]) == set(h.find_visits(since="1h")["visits"][0])

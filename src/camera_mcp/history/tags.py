@@ -25,19 +25,24 @@ def _placed(r, rx: float, ry: float, rw: float, rh: float) -> dict:
 class TagQueries:
     """History's tags queries (a mixin over LogReader)."""
 
-    def tagged_species(self) -> list[str]:
-        """Species named in tags so far (visit or box), most used first: the picker's first suggestions."""
+    def tagged_species(self, camera: str | None = None, min_count: int = 1) -> list[str]:
+        """Species named in tags so far (visit or box), most used first: the picker's first suggestions.
+        With `camera`, only tags on that camera's visits (its quick picks); `min_count` drops names
+        used fewer times than that."""
         with closing(self._db()) as db:
             tables = _tables(db)
             parts = []
             if "visit_labels" in tables and "species" in {r[1] for r in db.execute("PRAGMA table_info(visit_labels)")}:
-                parts.append("SELECT species FROM visit_labels WHERE species IS NOT NULL")
+                parts.append("SELECT visit_id, species FROM visit_labels WHERE species IS NOT NULL")
             if "box_labels" in tables:
-                parts.append("SELECT species FROM box_labels WHERE species IS NOT NULL")
+                parts.append("SELECT visit_id, species FROM box_labels WHERE species IS NOT NULL")
             if not parts:
                 return []
-            rows = db.execute(f"SELECT species, COUNT(*) n FROM ({' UNION ALL '.join(parts)})"
-                              " GROUP BY species ORDER BY n DESC, species").fetchall()
+            where, args = ("", [])
+            if camera is not None:
+                where, args = " WHERE t.visit_id IN (SELECT id FROM visits WHERE camera = ?)", [camera]
+            rows = db.execute(f"SELECT species, COUNT(*) n FROM ({' UNION ALL '.join(parts)}) t{where}"
+                              " GROUP BY species HAVING n >= ? ORDER BY n DESC, species", [*args, min_count]).fetchall()
         return [r["species"] for r in rows]
 
     def label_map(self, camera: str, since: str = "30d", until: str | None = None, taxon: str | None = None,
