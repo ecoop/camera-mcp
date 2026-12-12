@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- A launchd LaunchAgent that retrains the tag model and refreshes its suggestions once a night
+     (camera-tagmodel nightly, on the CPU at a lower priority than the monitor).
+     install-tagmodel.sh fills LABEL, REPO, DATA, PATH and the time in. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>@@LABEL@@</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>@@REPO@@/.venv/bin/python</string>
+        <string>-m</string>
+        <string>camera_mcp.tagmodel</string>
+        <string>nightly</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>@@REPO@@</string>
+    <key>StartCalendarInterval</key>
+    <dict><key>Hour</key><integer>@@HOUR@@</integer><key>Minute</key><integer>@@MINUTE@@</integer></dict>
+    <key>Nice</key>
+    <integer>10</integer>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>@@PATH@@</string>
+        <key>CAMERA_MCP_DATA</key>
+        <string>@@DATA@@</string>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>@@DATA@@/tagmodel.log</string>
+    <key>StandardErrorPath</key>
+    <string>@@DATA@@/tagmodel.log</string>
+</dict>
+</plist>

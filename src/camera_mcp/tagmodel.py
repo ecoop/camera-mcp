@@ -26,11 +26,19 @@ sure (CONTRADICT_P) the log's name is wrong, then the less sure it is (uncertain
 simplest active learning). The dashboard shows a visit's suggestion with a one-click accept, and
 a "most useful next" queue of the untagged ones, in that order.
 
+Step 4: `nightly` trains a candidate, scores it and the model in use on the candidate's test week
+(both were trained only on days before it, so neither has seen it), and switches to the candidate
+only if it does at least as well (within KEEP_SLACK) at both real-or-false and which group. The
+model in use is named in data/tagmodel/current (without it: the newest run). Then it suggests with
+whichever model won, records the decision in nightly.jsonl, and trims the feature cache to the
+tagged boxes and the ones just scored, so scoring untagged visits every night doesn't grow it forever.
+
 A run reads the visit log read-only and writes only under data/tagmodel/: features.npz, a
-versioned <stamp>/ with model.pt and report.md, and suggestions.json.
+versioned <stamp>/ with model.pt and report.md, suggestions.json, and (nightly) current and nightly.jsonl.
 
     camera-tagmodel [train] [--device cpu] [--threads 4] [--test-days 7] [--config cameras.yaml] [--data-dir data]
     camera-tagmodel suggest [--since 3d] [--model data/tagmodel/<stamp>] [--device cpu] [--threads 4]
+    camera-tagmodel nightly [--since 7d] [--test-days 7] [--device cpu] [--threads 4]
 """
 
 from __future__ import annotations
@@ -54,6 +62,7 @@ VAGUE = frozenset({"animal", "mammal", "bird", "reptile", "amphibian"})  # real,
 MIN_CLASS = 8  # train examples a group needs to get its own output
 L2 = (1e-4, 1e-3, 1e-2, 1e-1)  # weight-decay choices, picked on the last fifth of the training days
 CONTRADICT_P = 0.6  # how sure a suggestion must be before contradicting the log moves it up the queue
+KEEP_SLACK = 0.01  # nightly: a candidate may score this much lower on a measure and still replace the model in use
 
 
 @dataclass
@@ -291,8 +300,11 @@ def run(history: History, data_dir: Path, *, test_days: int = 7, make_featurizer
     logged = np.array([idx.get(exs[i].logged, -1) for i in g_test])
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M")
-    run_dir = out_dir / stamp
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir, n = out_dir / stamp, 1
+    while run_dir.exists():  # two runs in one minute: never overwrite a run (it may be the model in use)
+        n += 1
+        run_dir = out_dir / f"{stamp}-{n}"
+    run_dir.mkdir(parents=True)
     torch.save({"mean": mean, "std": std, "real": (rw, rb), "group": (gw, gb), "groups": names,
                 "feature_layer": "SpeciesNet dense input", "test_from": test_from, "l2": (rl2, gl2)},
                run_dir / "model.pt")
@@ -400,11 +412,106 @@ def report(exs, test, test_from, skipped, real_y, real_got, real_p, conf, cut, n
 
 
 def latest_model(data_dir: Path) -> Path:
-    """The newest trained run under data/tagmodel/ (its folder). Raises HistoryError if there's none."""
+    """The model in use: the run data/tagmodel/current names (nightly keeps it), else the newest
+    trained run under data/tagmodel/ (its folder). Raises HistoryError if there's none."""
+    try:
+        named = data_dir / "tagmodel" / (data_dir / "tagmodel" / "current").read_text().strip()
+        if named.name and (named / "model.pt").exists():
+            return named
+    except OSError:
+        pass
     runs = sorted(p for p in (data_dir / "tagmodel").glob("*/model.pt"))
     if not runs:
         raise HistoryError("no trained model yet: run camera-tagmodel first")
     return runs[-1].parent
+
+
+def score(model_dir: Path, exs: list[Example], x: np.ndarray, test: np.ndarray) -> dict:
+    """A trained run's scores on the test boxes: balanced accuracy at real or false, and the share of
+    named real boxes whose group it gets right (a group it can't name counts as wrong)."""
+    import torch
+
+    m = torch.load(model_dir / "model.pt", weights_only=False)
+    xs = ((x[test] - m["mean"]) / m["std"]).astype(np.float32)
+    tests = [e for e, t in zip(exs, test) if t]
+    real = np.array([e.real for e in tests], dtype=np.int64)
+    got, _ = predict(*m["real"], xs)
+    named = [i for i, e in enumerate(tests) if e.real and e.group]
+    right = 0
+    if named:
+        g, _ = predict(*m["group"], xs[named])
+        right = sum(m["groups"][k] == tests[i].group for k, i in zip(g, named))
+    return {"real": round(balanced_accuracy(real, got, 2), 4), "group": round(right / len(named), 4) if named else 0.0,
+            "group_boxes": len(named)}
+
+
+def nightly(history: History, data_dir: Path, *, since: str = "7d", test_days: int = 7,
+            make_featurizer=Featurizer, log=print) -> dict:
+    """Retrain, keep the better of the candidate and the model in use, suggest with it, record the
+    decision in data/tagmodel/nightly.jsonl and trim the feature cache (see the module docstring).
+    Returns the record. If training fails (too few tags), the model in use still suggests."""
+    out_dir = data_dir / "tagmodel"
+    try:
+        current: Path | None = latest_model(data_dir)
+    except HistoryError:
+        current = None
+    rec: dict = {"at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                 "in_use": current.name if current else None}
+    try:
+        cand = run(history, data_dir, test_days=test_days, make_featurizer=make_featurizer, log=log)
+    except HistoryError as e:
+        rec.update(candidate=None, kept=rec["in_use"], why=str(e))
+        cand = None
+    if cand is not None:
+        import torch
+
+        exs, stills, _ = examples(history, data_dir)
+        feats = featurize(exs, stills, out_dir / "features.npz", make_featurizer, log)
+        x = np.stack([feats[e.key] for e in exs])
+        test_from = torch.load(cand / "model.pt", weights_only=False)["test_from"]
+        test = np.array([e.day >= test_from for e in exs])
+        new = score(cand, exs, x, test)
+        rec.update(candidate=cand.name, test_from=test_from, test_boxes=int(test.sum()), candidate_scores=new)
+        if current is None:
+            switch, why = True, "no model in use"
+        else:
+            old = score(current, exs, x, test)
+            rec["in_use_scores"] = old
+            worse = [k for k in ("real", "group") if new[k] < old[k] - KEEP_SLACK]
+            switch = not worse
+            why = "at least as good" if switch else "worse at " + " and ".join(worse)
+        rec.update(kept=cand.name if switch else current.name, why=why)
+        if switch:
+            (out_dir / "current").write_text(cand.name + "\n")
+    if rec["kept"]:
+        got = suggest(history, data_dir, since=since, model_dir=out_dir / rec["kept"],
+                      make_featurizer=make_featurizer, log=log)
+        rec["suggested"] = len(got["visits"])
+        rec["cache_boxes"] = prune_cache(history, data_dir, since)
+    with open(out_dir / "nightly.jsonl", "a") as f:
+        f.write(json.dumps(rec) + "\n")
+    return rec
+
+
+def prune_cache(history: History, data_dir: Path, since: str) -> int:
+    """Drop cached features of boxes that are neither tagged nor among the untagged visits since
+    `since` (scored, never tagged, now too old to be suggested). Returns how many are kept."""
+    import time
+
+    from camera_mcp.history.base import parse_when
+
+    cache = data_dir / "tagmodel" / "features.npz"
+    if not cache.exists():
+        return 0
+    tagged, _, _ = examples(history, data_dir)
+    recent, _, _ = examples(history, data_dir, untagged_since=parse_when(since, time.time(), history.tz))
+    keep = {cache_key(e) for e in tagged + recent}
+    z = np.load(cache)
+    keys = z["keys"].tolist()
+    rows = [i for i, k in enumerate(keys) if k in keep]
+    if len(rows) < len(keys):
+        np.savez_compressed(cache, keys=np.array([keys[i] for i in rows]), feats=z["feats"][rows])
+    return len(rows)
 
 
 def suggest(history: History, data_dir: Path, *, since: str = "3d", model_dir: Path | None = None,
@@ -480,8 +587,8 @@ def accept_label(suggestion: dict) -> tuple[str, str]:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="camera-tagmodel", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("step", nargs="?", choices=["train", "suggest"], default="train")
-    parser.add_argument("--since", default="3d", help="suggest: score untagged visits since then (default 3d)")
+    parser.add_argument("step", nargs="?", choices=["train", "suggest", "nightly"], default="train")
+    parser.add_argument("--since", default=None, help="suggest/nightly: score untagged visits since then (default 3d; nightly 7d)")
     parser.add_argument("--model", type=Path, default=None, help="suggest: a trained run's folder (default: the newest)")
     parser.add_argument("--device", default="cpu", help="cpu (default: leaves the GPU to the monitor), mps or cuda")
     parser.add_argument("--threads", type=int, default=4, help="CPU threads for featurizing")
@@ -495,8 +602,13 @@ def main(argv: list[str] | None = None) -> None:
         history = History(data_dir / "monitor.db", cameras, load_site(str(args.config)))
         make = lambda: Featurizer(args.device, args.threads)  # noqa: E731
         if args.step == "suggest":
-            got = suggest(history, data_dir, since=args.since, model_dir=args.model, make_featurizer=make)
-            print(f"camera-tagmodel: {len(got['visits'])} untagged visits since {args.since} scored with {got['model']}")
+            since = args.since or "3d"
+            got = suggest(history, data_dir, since=since, model_dir=args.model, make_featurizer=make)
+            print(f"camera-tagmodel: {len(got['visits'])} untagged visits since {since} scored with {got['model']}")
+            return
+        if args.step == "nightly":
+            rec = nightly(history, data_dir, since=args.since or "7d", test_days=args.test_days, make_featurizer=make)
+            print(f"camera-tagmodel nightly: {json.dumps(rec)}")
             return
         out = run(history, data_dir, test_days=args.test_days, make_featurizer=make)
     except (ConfigError, HistoryError) as e:

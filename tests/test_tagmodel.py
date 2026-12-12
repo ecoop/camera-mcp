@@ -188,3 +188,60 @@ def test_correcting_a_logged_name_says_more_precise_or_wrong_species():
     assert J("songbirds", "", "Songbirds") == ("real", "")  # its own name: plain real
     assert J("animal", "", "something new", "something new", "") == ("real", "something new")
     assert J("person", "", "something new", "something new", "") == ("wrong_species", "something new")
+
+
+def test_nightly_switches_to_a_candidate_only_if_it_is_no_worse(log, monkeypatch):
+    """The first night has no model in use: the candidate is kept and named in `current`. A later
+    night keeps the model in use when the candidate scores worse on the shared test week, and
+    suggests with the model in use either way; each night is a line in nightly.jsonl."""
+    history, data = log
+    first = tagmodel.nightly(history, data, since="1h", test_days=4, make_featurizer=colour_featurizer([]))
+    assert first["in_use"] is None and first["kept"] == first["candidate"]
+    assert (data / "tagmodel" / "current").read_text().strip() == first["kept"]
+    assert tagmodel.latest_model(data).name == first["kept"]
+
+    real_score = tagmodel.score
+    monkeypatch.setattr(tagmodel, "score", lambda d, *a: (
+        {"real": 0.5, "group": 0.5, "group_boxes": 1} if d.name != first["kept"] else real_score(d, *a)))
+    second = tagmodel.nightly(history, data, since="1h", test_days=4, make_featurizer=colour_featurizer([]))
+    assert second["candidate"] != first["kept"]  # a new run folder, even within the same minute
+    assert second["kept"] == first["kept"] and second["why"].startswith("worse at real")
+    assert tagmodel.latest_model(data).name == first["kept"]  # newer, but not in use
+    assert tagmodel.read_suggestions(data)["model"] == first["kept"]
+    lines = (data / "tagmodel" / "nightly.jsonl").read_text().splitlines()
+    assert [json.loads(x)["kept"] for x in lines] == [first["kept"], first["kept"]]
+
+
+def test_nightly_trims_the_cache_to_tagged_and_recent_boxes(log):
+    """Features of an untagged visit too old to be suggested are dropped; tagged boxes stay."""
+    history, data = log
+    tagmodel.run(history, data, test_days=4, make_featurizer=colour_featurizer([]))
+    store, db = Store(data / "monitor.db"), sqlite3.connect(data / "monitor.db")
+    add_visit(store, db, data, "cat", "bird", "bird", time.time() - 2 * DAY)  # untagged, two days old
+    db.close()
+    store.close()
+    tagmodel.suggest(history, data, since="3d", make_featurizer=colour_featurizer([]))
+    before = len(np.load(data / "tagmodel" / "features.npz")["keys"])
+    rec = tagmodel.nightly(history, data, since="1d", test_days=4, make_featurizer=colour_featurizer([]))
+    assert rec["cache_boxes"] == before - 1 == len(np.load(data / "tagmodel" / "features.npz")["keys"])
+
+
+def test_nightly_still_suggests_when_there_is_too_little_to_train(log):
+    history, data = log
+    tagmodel.run(history, data, test_days=4, make_featurizer=colour_featurizer([]))
+    rec = tagmodel.nightly(history, data, since="1h", test_days=20, make_featurizer=colour_featurizer([]))
+    assert rec["candidate"] is None and rec["kept"] == rec["in_use"] and "need tags" in rec["why"]
+    assert tagmodel.read_suggestions(data)["model"] == rec["kept"]
+
+
+def test_the_nightly_installer_renders_its_job():
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    out = subprocess.run([str(root / "deploy" / "install-tagmodel.sh"), "--dry-run"], capture_output=True, text=True,
+                         check=True, env={"PATH": "/usr/bin:/bin", "HOME": "/tmp", "CAMERA_MCP_LABEL_PREFIX": "nu.example",
+                                          "CAMERA_MCP_TAGMODEL_TIME": "04:05"}).stdout
+    assert "<string>nu.example.tagmodel</string>" in out and "<string>nightly</string>" in out
+    assert "<key>Hour</key><integer>4</integer><key>Minute</key><integer>5</integer>" in out
+    assert "@@" not in out
