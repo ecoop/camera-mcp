@@ -29,7 +29,7 @@ class MediaQueries:
 
     def visit_boxes(self, visit_id: int) -> dict:
         """A visit's per-frame detector boxes (the visit_frames table), with its camera, start time
-        and whether a clip was kept. Each frame's `boxes` are fractions of the analysis frame — i.e.
+        and whether a clip was kept (and `clip_start`, its time zero, if recorded). Each frame's `boxes` are fractions of the analysis frame — i.e.
         the crop in effect when it was analysed, given as `roi` (None: the whole frame; see
         base.visit_roi); the web layer maps them to the full frame with it. Each frame
         also has `tags`, one per box (see box_tags), and `best` is the frame the still shows. Raises
@@ -37,7 +37,8 @@ class MediaQueries:
         import json
         with closing(self._db()) as db:
             roi = "roi" if _has_column(db, "roi") else "NULL AS roi"
-            v = db.execute(f"SELECT camera, started_at, clip, label, taxonomy, {roi} FROM visits WHERE id = ?",
+            zero = "clip_start" if _has_column(db, "clip_start") else "NULL AS clip_start"
+            v = db.execute(f"SELECT camera, started_at, clip, label, taxonomy, {roi}, {zero} FROM visits WHERE id = ?",
                            (visit_id,)).fetchone()
             if v is None:
                 raise HistoryError(f"no visit {visit_id}")
@@ -61,6 +62,7 @@ class MediaQueries:
         for f, tags in zip(frames, box_tags(frames, label, explicit)):
             f["tags"] = tags
         return {"camera": v["camera"], "started_at": v["started_at"], "has_clip": bool(v["clip"]),
+                "clip_start": v["clip_start"],
                 "label": v["label"], "taxonomy": v["taxonomy"], "frames": frames, "best": best_frame(frames),
                 "visit_tag": label, "roi": visit_roi(v["roi"], find_camera(self.cameras, v["camera"]))}
 

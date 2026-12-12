@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-12_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -174,7 +174,10 @@ downloads its weights (about 500 MB) on first use.
 Without SpeciesNet installed, or with `--detector none`, the monitor watches for motion only and
 keeps a clip of every motion window. With it, clips are kept for visits, so leaves, shadows and
 insects in the infrared light don't fill the disk; set `training_capture: true` on a camera to
-keep motion clips too. On a slow machine analysis thins to one frame per segment when it falls
+keep motion clips too. A visit's clip is at most `max_clip_seconds` (2 minutes) from its start; if
+its best moment, the one its still shows, comes later than that, the clip is the 2 minutes around
+that moment instead, so a cat that turns up five minutes into a long songbird visit is in the clip.
+The visit records when its clip starts (`clip_start`), so its boxes line up with the video. On a slow machine analysis thins to one frame per segment when it falls
 behind (counted as thinned in `analysis_health`, on the dashboard's health line and as a faint band
 on the Analytics lag charts); SpeciesNet takes about 4 s per frame on an Intel MacBook Pro's CPU.
 If a camera falls more than 30 minutes behind (`max_defer_seconds`), as in a long storm, its oldest

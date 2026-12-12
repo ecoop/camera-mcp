@@ -142,6 +142,9 @@ ADDED_COLUMNS = {
         "night": "INTEGER",  # 1: seen under the camera's infrared light, 0: in colour (daylight); NULL: unknown
         "roi": "TEXT",  # JSON [x, y, w, h]: the analysis crop its boxes are fractions of ([0,0,1,1]: the whole
         # frame); NULL: not recorded (visits from before this column; readers fall back to the camera's roi)
+        "clip_start": "TEXT",  # when the clip's first frame was recorded (UTC ISO): its time zero. Usually just
+        # before started_at, later when the clip was placed around the best moment of a long visit; NULL: not
+        # recorded (visits from before this column; readers take started_at minus the camera's pre-roll)
     },
     "visit_labels": {
         "species": "TEXT",  # what it actually was, if the human said: the right name for 'wrong_species',
@@ -306,28 +309,30 @@ class Store:
 
     def add_visit(self, visit, *, model: str, thumbnail: str | None, clip: str | None,
                   still: str | None = None, suppressed: str | None = None, night: bool | None = None,
-                  roi=None) -> int:
+                  roi=None, clip_start: float | None = None) -> int:
         """Store a closed visits.Visit and its per-frame detections (completing its open row, if any).
         `suppressed`: the gate's reason for hiding it (see gate.py); None shows it. `night`: whether it
         was seen under infrared (view.is_infrared of its thumbnail); None when unknown. `roi`: the
         analysis crop its boxes are fractions of (None: the whole frame), recorded with the visit so its
-        boxes can be placed on the frame after the camera's roi changes."""
+        boxes can be placed on the frame after the camera's roi changes. `clip_start`: when the clip's
+        first frame was recorded (epoch seconds), so its boxes line up with it."""
         label = visit.label
         values = (visit.camera, iso(visit.start), iso(visit.last_seen), label.name, label.taxonomy, visit.key,
                   round(label.score, 3), visit.frames, visit.max_count, thumbnail, clip, still, model, suppressed,
-                  None if night is None else int(bool(night)), roi_json(roi))
+                  None if night is None else int(bool(night)), roi_json(roi),
+                  None if clip_start is None else iso(clip_start))
         with self._lock:
             if getattr(visit, "db_id", None):
                 self._db.execute(
                     "UPDATE visits SET camera = ?, started_at = ?, ended_at = ?, label = ?, taxonomy = ?, grp = ?,"
                     " score = ?, frames = ?, max_count = ?, thumbnail = ?, clip = ?, still = ?, model = ?,"
-                    " suppressed = ?, night = ?, roi = ?, open = 0 WHERE id = ?", (*values, visit.db_id))
+                    " suppressed = ?, night = ?, roi = ?, clip_start = ?, open = 0 WHERE id = ?", (*values, visit.db_id))
                 visit_id = visit.db_id
             else:
                 cur = self._db.execute(
                     "INSERT INTO visits (camera, started_at, ended_at, label, taxonomy, grp, score, frames,"
-                    " max_count, thumbnail, clip, still, model, suppressed, night, roi)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+                    " max_count, thumbnail, clip, still, model, suppressed, night, roi, clip_start)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
                 visit_id = int(cur.lastrowid)
             rows = []
             for t, dets in visit.log:

@@ -98,6 +98,20 @@ def analysis_frame(full: np.ndarray, crop: tuple[int, int, int, int] | None,
     return np.ascontiguousarray(frame)
 
 
+def clip_window(visit: Visit, pre: float, post: float, max_len: float) -> tuple[float, float]:
+    """The span of footage a visit's clip covers: from `pre` seconds before it started to `post`
+    after it was last seen, but at most `max_len` from its start (a dove can sit for an hour). If
+    the visit's best moment (the still) falls past that, the clip is instead the `max_len` seconds
+    around it, so the clip always shows what the still does: a cat that turns up five minutes into a
+    long songbird visit is in its clip, not cut off."""
+    start, end = visit.start - pre, min(visit.last_seen + post, visit.start + max_len)
+    best = visit.best_t
+    if not best or best + post <= end:
+        return start, end
+    end = min(visit.last_seen + post, best + max_len / 2)
+    return max(start, end - max_len), end
+
+
 def encode_still(full: np.ndarray) -> bytes | None:
     """A full decoded frame (RGB) as JPEG bytes: the visit's still, the exact frame its boxes came
     from. imencode, not imwrite: SpeciesNet's yolov5 replaces cv2.imwrite with a 2-argument version."""
@@ -425,11 +439,11 @@ class CameraWorker:
             return
         segments = ringbuffer.list_segments(self.seg_dir)
         for visit in pending:
-            clip_end = min(visit.last_seen + self.s.post_seconds, visit.start + self.s.max_clip_seconds)
+            clip_from, clip_end = clip_window(visit, self.s.pre_seconds, self.s.post_seconds, self.s.max_clip_seconds)
             if not (final or any(seg.start > clip_end for seg in segments)):
                 continue
             keep_images = visit.key != "person" or self.s.save_people_images
-            thumbnail = clip = still = None
+            thumbnail = clip = still = clip_start = None
             if keep_images:
                 stamp = datetime.fromtimestamp(visit.start, timezone.utc)
                 name = f"{stamp:%H%M%SZ}-{re.sub(r'[^a-z0-9]+', '-', visit.key)}"
@@ -438,14 +452,15 @@ class CameraWorker:
                     thumbnail = self._write_thumbnail(visit, rel)
                     still = self._write_still(visit, rel)  # full-res frame aligned to the detection
                     usable = segments if self.recorder_done.is_set() else segments[:-1]
-                    clip = self._write_clip(ringbuffer.covering(usable, visit.start - self.s.pre_seconds, clip_end),
-                                            visit.start, f"{name}.mp4")
+                    clip, clip_start = self._write_clip(ringbuffer.covering(usable, clip_from, clip_end),
+                                                        visit.start, f"{name}.mp4")
                 except Exception:  # keep the visit even if its media can't be written
                     log.exception("%s: couldn't save media for the %s visit", self.camera.name, visit.key)
             night = is_infrared(visit.thumbnail) if visit.thumbnail is not None and visit.thumbnail.size else None
             self.store.add_visit(visit, model=self.analyzer.model if self.analyzer else "",
                                  thumbnail=thumbnail, clip=clip, still=still, suppressed=visit.suppressed, night=night,
-                                 roi=self.camera.roi)  # the crop its boxes are fractions of
+                                 roi=self.camera.roi,  # the crop its boxes are fractions of
+                                 clip_start=clip_start)  # the clip's time zero, so boxes line up with it
             with self.lock:
                 self.pending_visits.remove(visit)
 
@@ -489,25 +504,28 @@ class CameraWorker:
                 clip = None  # with detection on, clips are kept for visits, not for raw motion
             else:
                 usable = segments if self.recorder_done.is_set() else segments[:-1]
-                clip = self._write_clip(ringbuffer.covering(usable, clip_start, clip_end), window.start)
+                clip, _ = self._write_clip(ringbuffer.covering(usable, clip_start, clip_end), window.start)
             self.store.add_window(self.camera.name, window.start, window.last_motion, window.peak,
                                   window.frames, clip)
             with self.lock:
                 self.pending.remove(window)
 
-    def _write_clip(self, segments: list[ringbuffer.Segment], start: float, name: str | None = None) -> str | None:
+    def _write_clip(self, segments: list[ringbuffer.Segment], start: float,
+                    name: str | None = None) -> tuple[str | None, float | None]:
+        """Join `segments` into a clip named for `start`; returns its path (relative to the data dir)
+        and when its first frame was recorded, or (None, None) if there's no footage."""
         stamp = datetime.fromtimestamp(start, timezone.utc)
         if not segments:
             log.warning("%s: no recorded footage for %s", self.camera.name, stamp.isoformat(timespec="seconds"))
-            return None
+            return None, None
         out = self.data_dir / "clips" / self.camera.name / f"{stamp:%Y-%m-%d}" / (name or f"{stamp:%H%M%SZ}.mp4")
         try:
-            ringbuffer.assemble_clip(segments, out)
+            zero = ringbuffer.assemble_clip(segments, out)
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e:
             log.warning("%s: %s", self.camera.name, e)
-            return None
+            return None, None
         log.info("%s: clip %s (%d segments)", self.camera.name, out.relative_to(self.data_dir), len(segments))
-        return str(out.relative_to(self.data_dir))
+        return str(out.relative_to(self.data_dir)), zero
 
     def _prune(self) -> None:
         keep = time.time() - self.s.pre_seconds - 2 * self.s.segment_seconds

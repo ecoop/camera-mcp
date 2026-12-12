@@ -31,11 +31,7 @@ def routes(ctx: Context) -> list[Route]:
         d = history.visit_boxes(vid)
         cam = find_camera(ctx.cameras, d["camera"])
         roi = d["roi"]  # boxes are fractions of the crop in effect then; map to the full frame
-        pre = cam.monitor.pre_seconds if cam else 5.0
-        try:
-            start = datetime.fromisoformat(d["started_at"]).timestamp()
-        except (ValueError, TypeError):
-            start = None
+        zero = clip_zero(d, cam)
 
         def mapbox(b, i, tag):
             try:
@@ -52,7 +48,7 @@ def routes(ctx: Context) -> list[Route]:
         for f in d["frames"]:
             boxes = [m for m in (mapbox(b, i, t) for i, (b, t) in enumerate(zip(f["boxes"], f["tags"]))) if m]
             try:
-                offset = datetime.fromisoformat(f["ts"]).timestamp() - start + pre if start else 0.0
+                offset = datetime.fromisoformat(f["ts"]).timestamp() - zero if zero else 0.0
             except (ValueError, TypeError):
                 offset = 0.0
             frames.append({"ts": f["ts"], "offset": round(max(0.0, offset), 2), "label": f["label"],
@@ -98,20 +94,16 @@ def routes(ctx: Context) -> list[Route]:
         except HistoryError:
             return 404
         cam = find_camera(ctx.cameras, d["camera"])  # clip time of the best-box frame (same math as /boxes)
-        pre = cam.monitor.pre_seconds if cam else 5.0
-        try:
-            start = datetime.fromisoformat(d["started_at"]).timestamp()
-        except (ValueError, TypeError):
-            start = None
+        zero = clip_zero(d, cam)
         best = None
         for f in d["frames"]:
             mc = max((b.get("conf", 0) or 0 for b in f["boxes"]), default=0.0)
             if best is None or mc > best[0]:
                 best = (mc, f["ts"])
         off = 0.0
-        if best and start:
+        if best and zero:
             try:
-                off = max(0.0, datetime.fromisoformat(best[1]).timestamp() - start + pre)
+                off = max(0.0, datetime.fromisoformat(best[1]).timestamp() - zero)
             except (ValueError, TypeError):
                 off = 0.0
         return cache if await clip_frame(clip, off, cache) else 502
@@ -212,6 +204,18 @@ def routes(ctx: Context) -> list[Route]:
         Route("/media/visit/{vid:int}/frame/boxed", media_frame_boxed),
         Route("/media/visit/{vid:int}/clip", media_clip),
     ]
+
+
+def clip_zero(d: dict, cam) -> float | None:
+    """When a visit's clip starts (epoch seconds), so a frame's clip offset is its time minus this:
+    the recorded `clip_start`, else (older visits) the visit's start less the camera's pre-roll.
+    None if neither is known."""
+    for when, less in ((d.get("clip_start"), 0.0), (d.get("started_at"), cam.monitor.pre_seconds if cam else 5.0)):
+        try:
+            return datetime.fromisoformat(when).timestamp() - less
+        except (ValueError, TypeError):
+            continue
+    return None
 
 
 def draw_boxes(jpeg: bytes, boxes: list[dict]) -> bytes | None:

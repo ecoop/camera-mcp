@@ -859,3 +859,42 @@ def test_watermark_labels_the_corner_without_resizing():
 def test_camera_watermark_field_overrides_the_name():
     assert Camera("east_deck", "rtsp://h/stream1", watermark="de").short == "de"
     assert Camera("east_deck", "rtsp://h/stream1", aliases=("deck east",)).short == "east_deck"  # alias != watermark
+
+
+def test_a_clip_covers_the_visits_best_moment():
+    """Clips are capped at max_clip_seconds from the start; when the best moment (the still) comes
+    later than that, the clip is placed around it instead, so it shows what the still does."""
+    from camera_mcp.monitor import clip_window
+    from camera_mcp.visits import Visit
+
+    def window(last_seen, best):
+        v = Visit("alley", "songbirds", start=1000.0, last_seen=1000.0 + last_seen)
+        v.best_t = 1000.0 + best if best is not None else 0.0
+        lo, hi = clip_window(v, pre=5.0, post=10.0, max_len=120.0)
+        return lo - 1000.0, hi - 1000.0
+
+    assert window(30, 12) == (-5.0, 40.0)  # short visit: all of it
+    assert window(425, 60) == (-5.0, 120.0)  # long visit, best early: the first two minutes
+    assert window(425, None) == (-5.0, 120.0)  # no best moment known: the same
+    assert window(427, 425) == (317.0, 437.0)  # best at the very end (the cat): the last two minutes
+    assert window(900, 425) == (365.0, 485.0)  # best mid-visit: centred on it
+    assert window(130, 118) == (20.0, 140.0)  # best just past the first window: shifted, never longer
+
+
+@needs_ffmpeg
+def test_a_joined_clip_reports_when_its_first_frame_was_recorded(tmp_path):
+    """assemble_clip returns the first joined segment's start: the clip's time zero, which the
+    visit records so its boxes line up with the clip."""
+    from camera_mcp import ringbuffer
+    from camera_mcp.capture import FFMPEG
+
+    segs = []
+    for name in ("20261212T225000Z", "20261212T225002Z"):
+        path = tmp_path / f"{name}.ts"
+        subprocess.run([FFMPEG, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=5:duration=2",
+                        "-c:v", "libx264", "-f", "mpegts", str(path)], check=True)
+        segs.append(path)
+    got = ringbuffer.list_segments(tmp_path)
+    zero = ringbuffer.assemble_clip(got, tmp_path / "out.mp4")
+    assert zero == got[0].start == datetime.fromisoformat("2026-12-12T22:50:00+00:00").timestamp()
+    assert (tmp_path / "out.mp4").stat().st_size > 0

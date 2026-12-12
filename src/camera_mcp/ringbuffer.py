@@ -87,8 +87,9 @@ def prune(seg_dir: Path, keep_from: float) -> int:
     return removed
 
 
-def assemble_clip(segments: list[Segment], out: Path, timeout: float = 60.0) -> Path:
-    """Join `segments` into one MP4 at `out`, without re-encoding.
+def assemble_clip(segments: list[Segment], out: Path, timeout: float = 60.0) -> float:
+    """Join `segments` into one MP4 at `out`, without re-encoding. Returns when its first frame was
+    recorded (the first joined segment's start; epoch seconds): the clip's time zero.
 
     The newest segment can be cut short when the recorder is stopped; if joining fails, it is
     retried without that last segment.
@@ -97,11 +98,12 @@ def assemble_clip(segments: list[Segment], out: Path, timeout: float = 60.0) -> 
     if not segments:
         raise ValueError("no segments to join")
     try:
-        return _concat(segments, out, timeout)
+        _concat(segments, out, timeout)
     except RuntimeError:
         if len(segments) < 2:
             raise
-        return _concat(segments[:-1], out, timeout)
+        _concat(segments[:-1], out, timeout)
+    return segments[0].start
 
 
 def _concat(segments: list[Segment], out: Path, timeout: float) -> Path:
