@@ -117,6 +117,9 @@ dialog .vmeta a{color:var(--accent);cursor:pointer}
 .sugg{display:inline-flex;align-items:center;gap:.35rem;font-family:var(--mono);font-size:.74rem;color:var(--muted)}
 .sugg b{color:var(--ink)} .sugg[hidden]{display:none}
 .lblbtn{border:1px solid var(--line);border-radius:6px;padding:.15rem .5rem;color:var(--muted);background:none;font-family:var(--mono);font-size:.72rem;cursor:pointer}
+.quick{display:inline-flex;align-items:center;gap:.3rem;flex-wrap:wrap;padding-left:.5rem;border-left:1px solid var(--line);font-family:var(--mono);font-size:.72rem;color:var(--muted)}
+.quick[hidden]{display:none}
+.quick .lblbtn.on{color:var(--good);border-color:var(--good)}
 .lblbtn:hover:not(:disabled){border-color:var(--ink);color:var(--ink)}
 .lblbtn.on[data-v=real]{color:var(--good);border-color:var(--good)}
 .lblbtn.on[data-v=false],.lblbtn.on.wrong{color:var(--warn);border-color:var(--warn)}
@@ -348,6 +351,7 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
       <button class="lblbtn" data-v="false" data-k="f" title="nothing there, or not an animal (f)">&times; false</button>
       <button class="lblbtn" data-v="real" data-k="r" title="the log&rsquo;s name is right (r)">&check; real</button>
       <button class="lblbtn" data-v="name" data-k="c" title="correct the log: say what it really was (c). More precise (animal &rarr; cat, songbirds &rarr; house finch) or wrong species (person &rarr; cat) follows from the name; Enter saves and moves on">&#9998; correct&hellip;</button></span>
+    <span class="quick" id="quick" hidden title="one click names it (the box picked, or the visit) and moves on: what you tag most on this camera&#10;keys: shift+1, shift+2, ... in this order"></span>
     <input class="spin" id="vsp" list="spplist" hidden placeholder="what was it? (Enter)" title="what it really was; Enter saves and moves on, Esc cancels">
     <span class="sugg" id="sugg" hidden title="the tag model's guess, from your earlier tags (camera-tagmodel)">suggests <b id="suggwhat"></b>
       <span id="suggp"></span> <button class="lblbtn" id="suggok" title="tag it as suggested and move on">accept</button></span>
@@ -484,7 +488,7 @@ async function loadVisits(more){if(!more&&listed>LIMIT)return;
   document.querySelectorAll('#grid .tile').forEach(t=>t.onclick=ev=>{ev.preventDefault();openVisit(t);});}
 $('#morebtn').onclick=()=>loadVisits(true);
 $('#camera').addEventListener('change',()=>refreshUseful());
-function tileHTML(x){return `<a class="tile${x.suppressed?' sup':''}" href="#" data-id="${x.id}" data-clip="${x.clip?1:0}"`+
+function tileHTML(x){return `<a class="tile${x.suppressed?' sup':''}" href="#" data-id="${x.id}" data-camera="${esc(x.camera||'')}" data-clip="${x.clip?1:0}"`+
     ` data-verdict="${x.verdict||''}" data-sup="${x.suppressed||''}" data-fav="${x.favorite?x.favorite.kind:''}"`+
     ` data-favat="${x.favorite&&x.favorite.clip_at!=null?x.favorite.clip_at:''}"`+
     ` data-note="${esc(x.favorite&&x.favorite.note||'')}" data-with="${x.favorite?(x.favorite.with||[]).join(','):''}">`+
@@ -641,6 +645,7 @@ function markLabel(v,species){const c=corrected(v,species);
     c?b.dataset.v==='name':b.dataset.v===v));
   const corr=$('#lblset .lblbtn[data-v=name]'); corr.classList.toggle('wrong',c&&v==='wrong_species');
   corr.title=c?(v==='wrong_species'?'corrected: wrong species':'corrected: more precise')+' — c to change':corr.title;
+  $('#quick').querySelectorAll('.lblbtn').forEach(b=>{b.classList.toggle('on',c&&b.dataset.sp===species); b.disabled=!labelEditable;});
   const sp=$('#vsp'); sp.hidden=!(c||naming); sp.disabled=!labelEditable; if(species!==undefined)sp.value=species||'';}
 async function loadLabel(id){curLabel=null; markLabel(null,''); $('#logged').hidden=true;
   $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.disabled=true);
@@ -649,6 +654,15 @@ async function loadLabel(id){curLabel=null; markLabel(null,''); $('#logged').hid
     $('#loggedname').textContent=d.logged||''; $('#logged').hidden=!d.logged;
     $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.disabled=!d.editable); showFav();
   }catch(e){}}
+// Quick picks: the names tagged most on the visit's camera, one click each (shift+1.. by key), the same
+// as typing the name into correct… (for the box picked, or the visit). Fetched once per camera.
+const QUICKS={};
+async function loadQuick(cam){const q=$('#quick'); q.hidden=true; if(!cam)return;
+  try{if(!QUICKS[cam])QUICKS[cam]=(await (await fetch('/api/labels/species?camera='+encodeURIComponent(cam))).json()).quick||[];
+    if(!$('#clip').open||tileOf(curVisit)?.dataset.camera!==cam)return;
+    q.innerHTML=QUICKS[cam].map((n,i)=>`<button class="lblbtn" data-sp="${esc(n)}" title="it was ${esc(n)} (shift+${i+1})">${esc(n)}</button>`).join('');
+    q.hidden=!QUICKS[cam].length; markTarget();}catch(e){}}
+$('#quick').addEventListener('click',e=>{const b=e.target.closest('.lblbtn'); if(!b||b.disabled)return; savedName=''; nameIt(b.dataset.sp);});
 // A verdict, or (name given) a correction; the reply says the tag recorded.
 async function postLabel(v,species,via=VIA,name=''){const res=await fetch('/api/visit/'+curVisit+'/label',{method:'POST',
     headers:{'Content-Type':'application/json'},
@@ -703,6 +717,7 @@ document.addEventListener('keydown',e=>{if(!$('#clip').open||e.metaKey||e.ctrlKe
   else if(k==='n'||e.key==='ArrowRight'){e.preventDefault(); advance();}
   else if(k==='b'||e.key==='ArrowLeft'){e.preventDefault(); goBack();}
   else if(k==='m'){e.preventDefault(); openNote();}
+  else if(e.shiftKey&&/^Digit[1-9]$/.test(e.code)){const b=$('#quick').querySelectorAll('.lblbtn')[+e.code.slice(5)-1]; if(b&&!b.disabled){e.preventDefault(); b.click();}}
   else if(/^[0-9]$/.test(k)&&!$('#boxtag').hidden){const c=$('#tgts').querySelectorAll('.tgt')[+k]; if(c){e.preventDefault(); c.click();}}});
 $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.onclick=()=>{const v=b.dataset.v;
   if(v==='name'){askName(); return;}
@@ -828,7 +843,7 @@ function openVisit(t){const id=t.dataset.id; $('#qdone').hidden=true;
   $('#clipmeta').textContent=t.querySelector('.sp').firstChild.textContent+' — '+t.querySelector('.sub').textContent+
     (t.dataset.sup?' · hidden: '+t.dataset.sup.replace('_',' '):'')+(AT?' · the alert’s frame':'');
   $('#cliplink').href='/visit/'+id+'/image';  // full window, scroll-zoom (the clip has its own button)
-  const labelled=loadLabel(id); loadPickerSpecies(); refreshBoxQueue(); refreshUseful(); if(!$('#clip').open)$('#clip').showModal();
+  const labelled=loadLabel(id); loadPickerSpecies(); loadQuick(t.dataset.camera); refreshBoxQueue(); refreshUseful(); if(!$('#clip').open)$('#clip').showModal();
   Promise.all([labelled,loadBoxData()]).then(()=>{if(curVisit!==id)return;
     curClip=!!boxData.has_clip; t.dataset.clip=curClip?'1':'0'; $('#playbtn').style.display=curClip?'':'none';
     selBox=untaggedBox()||firstBox(); drawBoxes();});  // a box is always picked: the next to tag, else the surest

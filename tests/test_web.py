@@ -865,6 +865,9 @@ def test_the_viewer_tags_single_boxes_and_names_species(client):
     assert "if(d.complete){" in page and "else if(set)selBox=untaggedBox()||selBox;" in page  # every box tagged: move on
     assert "selBox=untaggedBox()||firstBox();" in page  # a visit opens with a box picked: the next to tag, else the surest
     assert '<datalist id="spplist">' in page and client.get("/api/labels/species").json() == {"species": []}
+    # quick picks: one-click names, the camera's most tagged (none yet here), shift+1.. by key
+    assert 'id="quick"' in page and "loadQuick(t.dataset.camera)" in page and 'data-camera="' in page
+    assert client.get("/api/labels/species?camera=backyard").json() == {"species": [], "quick": []}
 
 
 def test_notes_are_written_extended_and_searched_from_the_viewer(tmp_path, monkeypatch):

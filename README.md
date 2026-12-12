@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-08_
+_Last updated: 2026-12-11_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -251,7 +251,10 @@ false, amber wrong species, red none yet; dashed when the tag comes from the vis
 **✎ correct…** (it was something else, or something more exact), with the log's name beside them,
 which is what a tag is judged against. Correct… asks **what was it?**, suggesting names you've used
 and groups seen here; picking one saves it and moves on (so does Enter, or leaving the field, for a
-typed name), Esc cancels. The app works out which kind of
+typed name), Esc cancels. Beside them, up to six one-click names are the ones you've tagged most
+on that camera (at least twice; the site's most used until a camera has its own): a click, or
+shift+1, shift+2, ..., is the same as typing that name into correct…, for the box picked or the
+visit, so a still with several boxes is a click per box. The app works out which kind of
 correction that is from the name: under the log's name it's real and named, "more precise"
 (animal → cat, bird → doves/pigeons, songbirds → house finch, rodent → rat); anywhere else it's wrong
 species, named (person → cat, songbirds → doves/pigeons). Our groups win over the tree: jays and
