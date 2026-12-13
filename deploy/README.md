@@ -1,6 +1,6 @@
 # Running the monitor on the Mac Studio
 
-_Last updated: 2026-10-24_
+_Last updated: 2026-12-12_
 
 The monitor identifies animals with SpeciesNet, which needs a GPU to keep up. On Apple Silicon
 (the Mac Studio M2) PyTorch uses the GPU (MPS); on the Intel MacBook it is CPU-only and far too
@@ -132,3 +132,14 @@ deploy/install-watchdog.sh                      # install both (CAMERA_MCP_LABEL
 ```
 
 Logs go to `data/health.log`; `deploy/install-watchdog.sh --uninstall` removes both.
+
+The tag model retrains once a night (`camera-tagmodel nightly`, at 03:30 on the CPU, at a lower
+priority than the monitor). It switches to the new model only if it is no worse on the held-out
+week, then refreshes the viewer's suggestions:
+
+```bash
+deploy/install-tagmodel.sh                      # CAMERA_MCP_TAGMODEL_TIME=HH:MM to move it
+```
+
+Logs go to `data/tagmodel.log`, each night's decision to `data/tagmodel/nightly.jsonl`;
+`deploy/install-tagmodel.sh --uninstall` removes it.

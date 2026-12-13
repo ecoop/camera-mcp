@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-11_
+_Last updated: 2026-12-12_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -511,8 +511,18 @@ Each tag records how it was made (`via`): `queue` (most useful), `accept`, `grid
 (`/?visit=`), `ask` (a looked-up visit), `boxes` (boxes to tag) or `api`; tags from before that
 have none. A visit tag also keeps the suggestion that was on show when it was made (model, group,
 how sure), so how often you agree with the model can be measured. The training report splits its
-test boxes by `via`. A nightly retrain-and-suggest
-comes next (#153 step 4); until then run both by hand.
+test boxes by `via`.
+
+    camera-tagmodel nightly [--since 7d] [--test-days 7]
+
+does both each night (#153 step 4; `deploy/install-tagmodel.sh` schedules it). It trains a
+candidate and scores it beside the model in use on the candidate's test week, which neither has
+trained on. The candidate replaces the model in use only if it is no worse, within a point, at
+both real-or-false and which group. `data/tagmodel/current` names the model in use, so once
+nightly has run, a hand-run `camera-tagmodel` adds a run without switching to it. The night then
+suggests with the model in use, appends its scores and decision to
+`data/tagmodel/nightly.jsonl`, and trims the feature cache to tagged boxes and the visits just
+scored, so it doesn't grow without end.
 
 ## Benchmark
 
