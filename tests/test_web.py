@@ -1196,3 +1196,26 @@ def test_a_picked_name_saves_and_back_returns_to_the_visit_left(client):
     assert "if(!goingBack&&LEFT&&String(LEFT.id)!==String(id)){BACK.push(LEFT);" in page
     assert "if(!mapQ()&&!goingBack)qsel.value=MAPMODE;" in page and "else if(mapQ()&&!goingBack)qsel.value='grid';" in page
     assert "else if(k==='b'||e.key==='ArrowLeft'){e.preventDefault(); goBack();}" in page
+
+
+def test_box_offsets_count_from_the_clips_recorded_start(tmp_path):
+    """A clip placed around the best moment of a long visit starts minutes after the visit did: its
+    frames' offsets count from the recorded clip_start. Without one (older visits), from the visit's
+    start less the camera's pre-roll."""
+    import time
+    from camera_mcp.store import Store
+    from camera_mcp.visits import Visit, Detection, Box
+    from camera_mcp.taxa import Label
+    from camera_mcp.config import Camera
+    from camera_mcp.web import build_app
+    store = Store(tmp_path / "monitor.db")
+    cam = Camera(name="alley", source="a.mp4")
+    t0 = float(int(time.time()) - 3600)
+    for clip_start in (t0 + 300, None):
+        v = Visit("alley", "animal", start=t0, last_seen=t0 + 420, frames=1)
+        v.votes[("animal", "")] = 1.0
+        v.log = [(t0 + 410, [Detection(Box(0.5, 0.5, 0.2, 0.2, 0.9), Label("animal", "", 0.5), "animal")])]
+        store.add_visit(v, model="m", thumbnail=None, clip="c.mp4", clip_start=clip_start)
+    c = starlette_testclient.TestClient(build_app({"alley": cam}, tmp_path, None))
+    assert c.get("/api/visit/1/boxes").json()["frames"][0]["offset"] == 110.0
+    assert c.get("/api/visit/2/boxes").json()["frames"][0]["offset"] == 415.0  # 410 + the 5 s pre-roll
