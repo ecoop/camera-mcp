@@ -657,9 +657,10 @@ async function loadLabel(id){curLabel=null; markLabel(null,''); $('#logged').hid
 // Quick picks: the names tagged most on the visit's camera, one click each (shift+1.. by key), the same
 // as typing the name into correct… (for the box picked, or the visit). Fetched once per camera.
 const QUICKS={};
-async function loadQuick(cam){const q=$('#quick'); q.hidden=true; if(!cam)return;
-  try{if(!QUICKS[cam])QUICKS[cam]=(await (await fetch('/api/labels/species?camera='+encodeURIComponent(cam))).json()).quick||[];
-    if(!$('#clip').open||tileOf(curVisit)?.dataset.camera!==cam)return;
+async function loadQuick(cam){const q=$('#quick'), id=curVisit; q.hidden=true; if(!cam)return;
+  try{if(!QUICKS[cam]){const d=await (await fetch('/api/labels/species?camera='+encodeURIComponent(cam))).json(); if(d.quick)QUICKS[cam]=d.quick;}
+    // stale only if another visit opened meanwhile (not "is the viewer open": openVisit calls this before showModal)
+    if(curVisit!==id||!QUICKS[cam])return;
     q.innerHTML=QUICKS[cam].map((n,i)=>`<button class="lblbtn" data-sp="${esc(n)}" title="it was ${esc(n)} (shift+${i+1})">${esc(n)}</button>`).join('');
     q.hidden=!QUICKS[cam].length; markTarget();}catch(e){}}
 $('#quick').addEventListener('click',e=>{const b=e.target.closest('.lblbtn'); if(!b||b.disabled)return; savedName=''; nameIt(b.dataset.sp);});
