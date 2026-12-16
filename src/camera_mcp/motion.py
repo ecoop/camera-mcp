@@ -27,28 +27,28 @@ class MotionDetector:
     change (one small bird at a far feeder, which is a tiny share of a wide view). Isolated
     changed pixels (sensor noise, night grain) are removed before patches are measured.
 
-    `ignore` zones, rectangles or polygons (and an optional `roi` the motion must fall inside), are zeroed out of
-    the change mask, so motion in dead or noisy regions (a swaying tree, a street) never counts
+    `ignore` zones, rectangles or polygons, are zeroed out of the change mask, and so is everything
+    outside the `areas` when there are any (motion counts inside any one of them), so motion in dead or noisy regions (a swaying tree, a street) never counts
     and so never wakes the detector downstream."""
 
     def __init__(self, settings: MonitorSettings, adapt: float = 0.05,
-                 ignore: tuple[Shape, ...] = (), roi: Shape | None = None):
+                 ignore: tuple[Shape, ...] = (), areas: tuple[Shape, ...] = ()):
         self.threshold = settings.pixel_threshold
         self.min_changed = settings.min_changed
         self.min_blob = settings.min_blob_fraction
         self.adapt = adapt  # how fast the background follows the scene, per frame
         self.ignore = ignore
-        self.roi = roi
+        self.areas = areas
         self.background: np.ndarray | None = None
         self.largest_blob = 0.0  # the last frame's largest patch of change, as a fraction of the frame
         self._keep: np.ndarray | None = None  # pixel mask (1 = counts), built when the frame size is known
 
     def _build_keep(self, shape: tuple[int, int]) -> np.ndarray | None:
-        """A 0/1 mask at the frame's size: 1 where motion counts, 0 in roi-excluded/ignored regions."""
-        if not (self.ignore or self.roi):
+        """A 0/1 mask at the frame's size: 1 where motion counts, 0 outside the areas and in ignored regions."""
+        if not (self.ignore or self.areas):
             return None
         h, w = shape
-        keep = np.zeros((h, w), np.uint8) if self.roi else np.ones((h, w), np.uint8)
+        keep = np.zeros((h, w), np.uint8) if self.areas else np.ones((h, w), np.uint8)
 
         def fill(shape: Shape, value: int) -> None:  # rasterised once; per frame it's a single multiply
             if is_poly(shape):
@@ -58,8 +58,8 @@ class MotionDetector:
                 x, y, rw, rh = shape
                 keep[int(y * h):int((y + rh) * h), int(x * w):int((x + rw) * w)] = value
 
-        if self.roi:
-            fill(self.roi, 1)
+        for shape in self.areas:  # a union: motion in any one area counts
+            fill(shape, 1)
         for shape in self.ignore:
             fill(shape, 0)
         return keep
@@ -75,7 +75,7 @@ class MotionDetector:
         mask = (cv2.absdiff(frame, self.background) > self.threshold).astype(np.uint8)
         cv2.accumulateWeighted(frame, self.background, self.adapt)
         if self._keep is not None:
-            mask *= self._keep  # drop change in ignored / outside-roi regions before it can count
+            mask *= self._keep  # drop change in ignored regions / outside the areas before it can count
         changed = float(mask.mean())
         self.largest_blob = 0.0
         if changed > 0:

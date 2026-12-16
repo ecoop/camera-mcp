@@ -115,11 +115,25 @@ def test_motion_mask_ignores_change_in_a_dead_region():
 
 def test_motion_roi_counts_only_inside_it():
     # The patch is on the right; an ROI on the left half excludes it.
-    outside = MotionDetector(MonitorSettings(), roi=(0.0, 0.0, 0.4, 1.0))
+    outside = MotionDetector(MonitorSettings(), areas=((0.0, 0.0, 0.4, 1.0),))
     assert not outside.is_motion(_still_then_patch(outside))
     # The same patch inside the ROI still counts.
-    inside = MotionDetector(MonitorSettings(), roi=(0.3, 0.2, 0.5, 0.6))
+    inside = MotionDetector(MonitorSettings(), areas=((0.3, 0.2, 0.5, 0.6),))
     assert inside.is_motion(_still_then_patch(inside))
+
+
+def test_motion_counts_inside_any_of_several_areas():
+    # Two separate spots (left edge, right edge); the patch sits in the middle, in neither.
+    apart = ((0.0, 0.0, 0.3, 1.0), (0.7, 0.0, 0.3, 1.0))
+    neither = MotionDetector(MonitorSettings(), areas=apart)
+    assert not neither.is_motion(_still_then_patch(neither))
+    # Add a second area around the patch (a polygon): it counts, whichever area it falls in.
+    patch = ((0.4, 0.3), (0.6, 0.3), (0.6, 0.6), (0.4, 0.6))
+    either = MotionDetector(MonitorSettings(), areas=(apart[0], patch))
+    assert either.is_motion(_still_then_patch(either))
+    # A mask still subtracts from an area.
+    masked = MotionDetector(MonitorSettings(), areas=(apart[0], patch), ignore=((0.4, 0.3, 0.2, 0.3),))
+    assert not masked.is_motion(_still_then_patch(masked))
 
 
 def test_motion_windows_open_and_close_after_quiet():
@@ -191,8 +205,20 @@ cameras:
   - {name: a, source: a.mp4, motion_mask: [[0.0, 0.0, 0.2, 0.3]], motion_roi: [0.1, 0.1, 0.8, 0.8]}
   - {name: b, source: b.mp4}
 """))
-    assert cams["a"].motion_mask == ((0.0, 0.0, 0.2, 0.3),) and cams["a"].motion_roi == (0.1, 0.1, 0.8, 0.8)
-    assert cams["b"].motion_mask == () and cams["b"].motion_roi is None
+    assert cams["a"].motion_mask == ((0.0, 0.0, 0.2, 0.3),) and cams["a"].motion_roi == ((0.1, 0.1, 0.8, 0.8),)
+    assert cams["b"].motion_mask == () and cams["b"].motion_roi == ()
+
+
+def test_a_camera_can_have_several_motion_areas(tmp_path):
+    cams = load_cameras(write(tmp_path, """
+cameras:
+  - {name: a, source: a.mp4, motion_roi: [[0.0, 0.0, 0.3, 1.0], {poly: [[0.7, 0.1], [0.9, 0.1], [0.8, 0.5]]}]}
+  - {name: b, source: b.mp4, motion_roi: {poly: [[0.1, 0.1], [0.5, 0.1], [0.3, 0.4]]}}
+"""))
+    assert cams["a"].motion_roi == ((0.0, 0.0, 0.3, 1.0), ((0.7, 0.1), (0.9, 0.1), (0.8, 0.5)))
+    assert cams["b"].motion_roi == (((0.1, 0.1), (0.5, 0.1), (0.3, 0.4)),)  # a single polygon, the old form
+    with pytest.raises(ConfigError, match="out of bounds"):  # every area is checked, not just the first
+        load_cameras(write(tmp_path, "cameras: [{name: a, source: a.mp4, motion_roi: [[0, 0, 0.3, 1], [0.8, 0, 0.3, 1]]}]"))
 
 
 @pytest.mark.parametrize("snippet, msg", [
@@ -323,11 +349,13 @@ def test_zone_overlay_merges_and_overrides(tmp_path):
     from camera_mcp.zones import load_zone_overlay
     cfg = write(tmp_path, "cameras:\n"
                 "  - {name: a, source: a.mp4, roi: [0.1, 0.1, 0.5, 0.5]}\n"
-                "  - {name: b, source: b.mp4}\n")
+                "  - {name: b, source: b.mp4}\n"
+                "  - {name: c, source: c.mp4, motion_roi: [0.1, 0.1, 0.5, 0.5]}\n")
     zones = tmp_path / "zones.json"
     zones.write_text(json.dumps({"cameras": {
         "a": {"roi": None, "motion_mask": [[0.0, 0.0, 0.2, 0.2]]},   # clear the yaml roi, add a mask
         "b": {"roi": [0.3, 0.3, 0.4, 0.4], "motion_roi": [0.1, 0.1, 0.8, 0.8]},
+        "c": {"motion_roi": [[0.0, 0.0, 0.2, 0.2], [0.8, 0.8, 0.2, 0.2]]},  # several areas
         "ghost": {"roi": [0, 0, 1, 1]},                               # unknown camera: ignored
     }}))
     # Without the overlay, the yaml values stand.
@@ -335,7 +363,8 @@ def test_zone_overlay_merges_and_overrides(tmp_path):
     # With it, overlay fields win; absent fields keep the yaml/default.
     cams = load_cameras(cfg, zones=zones)
     assert cams["a"].roi is None and cams["a"].motion_mask == ((0.0, 0.0, 0.2, 0.2),)
-    assert cams["b"].roi == (0.3, 0.3, 0.4, 0.4) and cams["b"].motion_roi == (0.1, 0.1, 0.8, 0.8)
+    assert cams["b"].roi == (0.3, 0.3, 0.4, 0.4) and cams["b"].motion_roi == ((0.1, 0.1, 0.8, 0.8),)
+    assert cams["c"].motion_roi == ((0.0, 0.0, 0.2, 0.2), (0.8, 0.8, 0.2, 0.2))
     assert "ghost" not in cams
     # A missing overlay file is simply no overrides.
     assert load_zone_overlay(tmp_path / "nope.json") == {}

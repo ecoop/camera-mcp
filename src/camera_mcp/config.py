@@ -33,9 +33,9 @@ from camera_mcp.zones import (
     apply_zone_overlay,
     load_zone_overlay,
     parse_alerts,
+    parse_areas,
     parse_excludes,
     parse_rect,
-    parse_shape,
     parse_shapes,
 )
 
@@ -137,7 +137,7 @@ class Camera:
     needs_login: bool = False  # a host camera loaded without a login: it can't be opened
     active: str = ""  # local-time "HH:MM-HH:MM" window this camera is watched; blank: always
     motion_mask: tuple[Shape, ...] = ()  # tier-1 ignore zones: motion here never wakes analysis
-    motion_roi: Shape | None = None  # if set, only motion inside this zone counts
+    motion_roi: tuple[Shape, ...] = ()  # motion areas: if any, only motion inside one of them counts
     roi: Rect | None = None  # tier-2 analysis crop: inference runs on this region of the frame only
     exclude: tuple[Exclude, ...] = ()  # exclusion zones: a visit whose boxes all sit in them is hidden (gate.py)
     alert: tuple[AlertArea, ...] = ()  # alert areas: anything boxed in one sends a text (alerts.py); opt-in
@@ -354,7 +354,7 @@ def load_cameras(
             watermark=str(raw.get("watermark", "")),
             active=_active(raw, where),
             motion_mask=parse_shapes(raw.get("motion_mask"), where, "motion_mask"),
-            motion_roi=parse_shape(raw["motion_roi"], where, "motion_roi") if raw.get("motion_roi") else None,
+            motion_roi=parse_areas(raw.get("motion_roi"), where, "motion_roi"),
             roi=parse_rect(raw["roi"], where, "roi") if raw.get("roi") else None,
             exclude=parse_excludes(raw.get("exclude"), where),
             alert=parse_alerts(raw.get("alert"), where),
