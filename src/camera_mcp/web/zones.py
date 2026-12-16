@@ -15,8 +15,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from camera_mcp.config import ConfigError, find_camera
-from camera_mcp.zones import (alert_json, exclude_json, load_zone_overlay, parse_alerts, parse_excludes, parse_rect,
-                              parse_shape, parse_shapes, save_zone_overlay, shape_json)
+from camera_mcp.zones import (alert_json, areas_json, exclude_json, load_zone_overlay, parse_alerts, parse_areas,
+                              parse_excludes, parse_rect, parse_shapes, save_zone_overlay, shape_json)
 from camera_mcp.web.context import Context
 
 
@@ -57,7 +57,7 @@ def _reload_monitor() -> tuple[bool, str]:
 def zone_state(cam) -> dict:
     return {"name": cam.name, "label": cam.label, "stream": cam.is_stream,
             "roi": list(cam.roi) if cam.roi else None,
-            "motion_roi": shape_json(cam.motion_roi) if cam.motion_roi else None,
+            "motion_roi": [shape_json(s) for s in cam.motion_roi],  # always a list here, even of one
             "motion_mask": [shape_json(z) for z in cam.motion_mask],
             "exclude": [exclude_json(z) for z in cam.exclude],
             "alert": [alert_json(a) for a in cam.alert]}
@@ -81,7 +81,7 @@ def routes(ctx: Context) -> list[Route]:
         where = f"zones for {cam.name!r}"
         try:  # validate with the same parsers load_cameras uses, so a bad zone can never be written
             roi = parse_rect(body["roi"], where, "roi") if body.get("roi") else None
-            motion_roi = parse_shape(body["motion_roi"], where, "motion_roi") if body.get("motion_roi") else None
+            motion_roi = parse_areas(body.get("motion_roi"), where, "motion_roi")  # a page from before: one shape
             motion_mask = parse_shapes(body.get("motion_mask"), where, "motion_mask")
             exclude = parse_excludes(body.get("exclude"), where)
             # a page from before alert areas sends none: keep the camera's rather than wiping them
@@ -101,7 +101,7 @@ def routes(ctx: Context) -> list[Route]:
             except (ValueError, OSError):
                 raw = {"cameras": {}}
         raw["cameras"][cam.name] = {"roi": list(roi) if roi else None,
-                                    "motion_roi": shape_json(motion_roi) if motion_roi else None,
+                                    "motion_roi": areas_json(motion_roi),
                                     "motion_mask": [shape_json(z) for z in motion_mask],
                                     "exclude": [exclude_json(z) for z in exclude]}
         if alert or cam.alert:  # a camera that never had an alert area keeps its entry as it was

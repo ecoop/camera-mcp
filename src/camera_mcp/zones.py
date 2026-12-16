@@ -232,13 +232,31 @@ def parse_shapes(value, where: str, key: str) -> tuple[Shape, ...]:
 parse_rects = parse_shapes  # the old name: motion masks were rectangles only
 
 
+def parse_areas(value, where: str, key: str) -> tuple[Shape, ...]:
+    """Motion areas: one shape (the original form, still accepted) or a list of shapes. Empty if
+    omitted or null."""
+    if not value:
+        return ()
+    if isinstance(value, dict) or (isinstance(value, (list, tuple)) and not isinstance(value[0], (list, tuple, dict))):
+        return (parse_shape(value, where, key),)  # a single [x, y, w, h] or {poly: ...}
+    return parse_shapes(list(value), where, key)
+
+
+def areas_json(areas: tuple[Shape, ...]):
+    """Motion areas as written to zones.json: null for none, a bare shape for one (the form older
+    versions read, so a rollback still loads the file), a list for several."""
+    if not areas:
+        return None
+    return shape_json(areas[0]) if len(areas) == 1 else [shape_json(a) for a in areas]
+
+
 ZONE_FIELDS = ("roi", "motion_roi", "motion_mask", "exclude", "alert")  # per-camera zones the web editor owns
 
 
 def load_zone_overlay(path: str | Path) -> dict[str, dict]:
     """The app-owned zone overrides (data/zones.json), parsed and validated. Maps a camera name to
-    the zone fields it overrides: `roi`/`motion_roi` as a Rect (or None to clear), `motion_mask`
-    as a tuple of Rects, `exclude` as a tuple of (Rect, mode) and `alert` as a tuple of AlertArea. A missing file is no overrides ({}); a malformed one fails loudly, the way
+    the zone fields it overrides: `roi` as a Rect (or None to clear), `motion_roi` and `motion_mask`
+    as tuples of shapes, `exclude` as a tuple of (Rect, mode) and `alert` as a tuple of AlertArea. A missing file is no overrides ({}); a malformed one fails loudly, the way
     a bad cameras.yaml does. The web editor is the sole writer."""
     path = Path(path).expanduser()
     if not path.exists():
@@ -259,7 +277,7 @@ def load_zone_overlay(path: str | Path) -> dict[str, dict]:
         if "roi" in raw:
             over["roi"] = parse_rect(raw["roi"], where, "roi") if raw["roi"] else None
         if "motion_roi" in raw:
-            over["motion_roi"] = parse_shape(raw["motion_roi"], where, "motion_roi") if raw["motion_roi"] else None
+            over["motion_roi"] = parse_areas(raw["motion_roi"], where, "motion_roi")
         if "motion_mask" in raw:
             over["motion_mask"] = parse_shapes(raw["motion_mask"], where, "motion_mask")
         if "exclude" in raw:

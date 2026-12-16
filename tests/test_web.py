@@ -576,11 +576,29 @@ def test_zone_editor_saves_polygons_and_keeps_the_roi_a_rectangle(tmp_path, clie
     saved = json.loads((tmp_path / "zones.json").read_text())["cameras"]["backyard"]
     assert saved == zones
     listed = {c["name"]: c for c in client.get("/api/zones").json()["cameras"]}["backyard"]
-    assert {k: listed[k] for k in zones} == zones
+    assert {k: listed[k] for k in zones} == {**zones, "motion_roi": [poly]}  # the editor always gets a list
     bad = client.post("/api/zones/backyard", json={**zones, "roi": poly})
     assert bad.status_code == 400  # the analysis roi must stay a rectangle
     page = client.get("/zones").text
     assert 'name="shape" value="poly"' in page and 'id="zin"' in page and "w=1920" in page
+
+
+def test_zone_editor_saves_several_motion_areas(tmp_path, client, no_reload):
+    import json
+    from camera_mcp.config import load_cameras
+    poly = {"poly": [[0.7, 0.1], [0.9, 0.1], [0.8, 0.5]]}
+    zones = {"roi": None, "motion_roi": [[0.0, 0.0, 0.3, 1.0], poly], "motion_mask": [], "exclude": []}
+    r = client.post("/api/zones/backyard", json=zones)
+    assert r.status_code == 200 and r.json()["zones"]["motion_roi"] == zones["motion_roi"]
+    assert json.loads((tmp_path / "zones.json").read_text())["cameras"]["backyard"]["motion_roi"] == zones["motion_roi"]
+    cams = load_cameras(_cfg(tmp_path), require_login=False, zones=tmp_path / "zones.json")
+    assert cams["backyard"].motion_roi == ((0.0, 0.0, 0.3, 1.0), ((0.7, 0.1), (0.9, 0.1), (0.8, 0.5)))
+    # one area is written in the single-shape form older versions read; none is null
+    client.post("/api/zones/backyard", json={**zones, "motion_roi": [poly]})
+    assert json.loads((tmp_path / "zones.json").read_text())["cameras"]["backyard"]["motion_roi"] == poly
+    client.post("/api/zones/backyard", json={**zones, "motion_roi": []})
+    assert json.loads((tmp_path / "zones.json").read_text())["cameras"]["backyard"]["motion_roi"] is None
+    assert client.post("/api/zones/backyard", json={**zones, "motion_roi": [poly, [0.9, 0, 0.5, 1]]}).status_code == 400
 
 
 def test_zone_modes_saved_under_the_earlier_names_come_back_renamed(client, no_reload):

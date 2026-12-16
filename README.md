@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-12_
+_Last updated: 2026-12-16_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -378,6 +378,12 @@ to delete one. The analysis ROI is always a rectangle (the detector needs one). 
 throughput: motion zones are rasterised into a pixel mask once at startup (per frame it's one
 multiply, whatever the shape), and exclusion zones are checked once per visit. In `zones.json` a
 polygon is `{"poly": [[x, y], ...]}` beside the `[x, y, w, h]` rectangles.
+
+**Several motion ROIs.** A camera can have more than one motion ROI, one per spot worth watching
+(say two feeders at opposite ends of the frame); motion inside any of them counts, and motion masks
+still cut holes in them. Draw another with the **motion ROI** tool and it's added, not swapped in.
+In `cameras.yaml` or `zones.json`, `motion_roi` takes one shape, as before, or a list of them. A
+camera with one keeps it in the single-shape form, so an older version still reads the file.
 
 **Changing the analysis ROI.** A visit's boxes are stored as fractions of the analysis ROI in
 effect when it was analysed, and each visit records that ROI (`visits.roi`). So after the ROI
