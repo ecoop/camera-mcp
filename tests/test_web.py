@@ -601,6 +601,15 @@ def test_zone_editor_saves_several_motion_areas(tmp_path, client, no_reload):
     assert client.post("/api/zones/backyard", json={**zones, "motion_roi": [poly, [0.9, 0, 0.5, 1]]}).status_code == 400
 
 
+def test_zones_page_lists_zones_in_the_order_they_apply(client):
+    page = client.get("/zones").text
+    order = [page.index(f'id="l-{k}"') for k in ("motion_roi", "motion_mask", "roi", "exclude", "alert")]
+    assert order == sorted(order)  # step 1 motion, step 2 the AI's crop, step 3 what it found
+    tools = [page.index(f'name="tool" value="{k}"') for k in ("motion_roi", "motion_mask", "roi", "exclude", "alert")]
+    assert tools == sorted(tools)
+    assert "outsideRoi" in page  # warns when a motion ROI reaches past the analysis ROI
+
+
 def test_zone_modes_saved_under_the_earlier_names_come_back_renamed(client, no_reload):
     old = {"roi": None, "motion_roi": None, "motion_mask": [],
            "exclude": [{"rect": [0.1, 0.1, 0.1, 0.1], "mode": "all"}, {"rect": [0.3, 0.3, 0.1, 0.1], "mode": "unnamed"}]}
