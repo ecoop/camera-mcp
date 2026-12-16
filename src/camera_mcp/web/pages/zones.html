@@ -57,6 +57,7 @@ button:disabled{opacity:.5;cursor:default}
 .tags,.handles{position:absolute;inset:0;pointer-events:none}
 .tag{position:absolute;font-family:var(--mono);font-size:.6rem;padding:0 .25rem;color:#fff;background:var(--accent);
   transform-origin:0 0;white-space:nowrap}
+.list li.outside{color:var(--warn)}
 .tag.motion_roi{background:var(--good)} .tag.motion_mask{background:var(--warn)} .tag.exclude{background:var(--excl)} .tag.alert{background:var(--alert)}
 .hd{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--frame);
   border:2px solid var(--ink);pointer-events:auto;cursor:move;transform-origin:50% 50%}
@@ -90,9 +91,9 @@ button:disabled{opacity:.5;cursor:default}
 <div class="row">
   <select id="camera"></select>
   <div class="tools">
-    <label class="roi on"><input type="radio" name="tool" value="roi" checked>analysis ROI</label>
-    <label class="motion_roi"><input type="radio" name="tool" value="motion_roi">motion ROI</label>
+    <label class="motion_roi on"><input type="radio" name="tool" value="motion_roi" checked>motion ROI</label>
     <label class="motion_mask"><input type="radio" name="tool" value="motion_mask">motion mask</label>
+    <label class="roi"><input type="radio" name="tool" value="roi">analysis ROI</label>
     <label class="exclude"><input type="radio" name="tool" value="exclude">exclude</label>
     <label class="alert"><input type="radio" name="tool" value="alert">alert area</label>
   </div>
@@ -114,19 +115,20 @@ button:disabled{opacity:.5;cursor:default}
       <button id="zpan" title="pan mode: drag to move around (or hold Space, or middle-drag)">&#9995;</button></div>
   </div>
   <div class="side">
-    <div><b>Analysis ROI</b> <span class="k">tier-2 crop</span>
-      <div class="zdesc">Crops the frame before SpeciesNet looks, so it only analyses this region &mdash; cheaper, and sharper on what matters (e.g. a feeder). Doesn&rsquo;t change how <i>often</i> analysis runs. Always a rectangle (the detector needs one). Changing it makes the camera relearn its scenery.</div>
-      <ul class="list" id="l-roi"></ul></div>
-    <div style="margin-top:.6rem"><b>Motion ROI</b> <span class="k">tier-1 gate</span>
+    <div class="zdesc" style="margin:0 0 .6rem">Zones apply in three steps. <b>1</b>: a cheap check on the low-res stream, always running, asks whether anything moved (motion ROI and mask). <b>2</b>: only then does the AI look, at the full-resolution frame cropped to the analysis ROI. <b>3</b>: exclude and alert zones act on what it found. Anything outside the analysis ROI is invisible to step 2, so keep every motion ROI inside it.</div>
+    <div style="margin-top:.6rem"><b>Motion ROI</b> <span class="k">step 1 &middot; did anything move?</span>
       <div class="zdesc">Only motion <i>inside</i> one of these zones wakes the detector, so fewer frames get analysed at all. The biggest lever on load &mdash; use it to point a camera at just the active spots. Add one per spot (two feeders at opposite ends: two zones); none means the whole frame counts.</div>
       <ul class="list" id="l-motion_roi"></ul></div>
-    <div style="margin-top:.6rem"><b>Motion mask</b> <span class="k">tier-1 ignore</span>
+    <div style="margin-top:.6rem"><b>Motion mask</b> <span class="k">step 1 &middot; did anything move?</span>
       <div class="zdesc">Motion <i>inside</i> these zones is ignored. Mute known false motion &mdash; a swaying branch, a street, a neighbour&rsquo;s window &mdash; so it never wakes the detector. Add as many as you need.</div>
       <ul class="list" id="l-motion_mask"></ul></div>
-    <div style="margin-top:.6rem"><b>Exclude</b> <span class="k">per-zone mode</span>
+    <div style="margin-top:.6rem"><b>Analysis ROI</b> <span class="k">step 2 &middot; what the AI looks at</span>
+      <div class="zdesc">Crops the frame before SpeciesNet looks, so it only analyses this region &mdash; cheaper, and sharper on what matters (e.g. a feeder). Doesn&rsquo;t change how <i>often</i> analysis runs. Always a rectangle (the detector needs one). Changing it makes the camera relearn its scenery.</div>
+      <ul class="list" id="l-roi"></ul></div>
+    <div style="margin-top:.6rem"><b>Exclude</b> <span class="k">step 3 &middot; what it found</span>
       <div class="zdesc">For spots that only ever produce junk (a feeder roof&rsquo;s underside, a hedge). Click a zone&rsquo;s mode to switch it.<br><b>Ignore</b>: anything boxed here is dropped as soon as it&rsquo;s found, before it&rsquo;s classified &mdash; it never becomes a visit and can&rsquo;t keep the detector busy. For spots no animal can be.<br><b>Hide unrecognized</b>: a visit here that SpeciesNet couldn&rsquo;t identify is hidden when it ends (an identified bird stays) &mdash; kept, and shown again with one click in the viewer.<br><b>Min size</b> (optional): only boxes whose larger side is at least this fraction of the frame count, so a fixed object can be excluded while a small bird passing the same spot isn&rsquo;t (a feeder roof boxes ~0.05&ndash;0.08; a small bird in flight can be ~0.01). Empty: any size.<br>Applies to new visits.</div>
       <ul class="list" id="l-exclude"></ul></div>
-    <div style="margin-top:.6rem"><b>Alert area</b> <span class="k">text me</span>
+    <div style="margin-top:.6rem"><b>Alert area</b> <span class="k">step 3 &middot; what it found</span>
       <div class="zdesc">A text (to SMS_ALERT_TO) as soon as anything is boxed here, <i>whatever it&rsquo;s labelled</i> &mdash; a cat on a fence is often called a bird, an animal or even a person. Then quiet for 5 minutes per area.<br><b>Name</b> starts the text (&ldquo;cat on fence: animal at west_alley, 9:02am&rdquo;).<br><b>Min size</b>: only boxes whose larger side is at least this fraction of the frame count (a songbird boxes ~0.03&ndash;0.05, a cat ~0.06 and up).<br><b>Skip</b>: labels or groups that never alert here, comma-separated (e.g. squirrel, rodent).<br>None unless you draw one.</div>
       <ul class="list" id="l-alert"></ul></div>
     <div class="row" style="margin-top:1rem">
@@ -140,7 +142,7 @@ button:disabled{opacity:.5;cursor:default}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // A zone shape is [x,y,w,h] (a rect) or {poly:[[x,y],...]}; all coordinates are fractions of the frame.
-let all={}, editable=true, name=null, zones={roi:null,motion_roi:[],motion_mask:[],exclude:[],alert:[]}, tool='roi', shapeMode='rect';
+let all={}, editable=true, name=null, zones={roi:null,motion_roi:[],motion_mask:[],exclude:[],alert:[]}, tool='motion_roi', shapeMode='rect';
 const MODE={hide_unrecognized:'hide unrecognized',ignore:'ignore'}, VW=1600, VH=900, NS='http://www.w3.org/2000/svg';
 const f3=v=>(+v).toFixed(3), r4=v=>+(+v).toFixed(4), clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 const isPoly=s=>s&&!Array.isArray(s), copy=s=>isPoly(s)?{poly:s.poly.map(p=>p.slice())}:s.slice();
@@ -187,6 +189,10 @@ function each(fn){  // every drawn zone: (shape, css class, tag, the object hold
   zones.motion_mask.forEach((s,i)=>fn(s,'motion_mask','m'+(i+1),zones.motion_mask,i));
   zones.exclude.forEach((z,i)=>fn(z.shape,'exclude'+(z.mode==='ignore'?' ignore':''),'x'+(i+1)+(z.mode==='ignore'?' ignore':''),z,'shape'));
   zones.alert.forEach((a,i)=>fn(a.shape,'alert','a'+(i+1)+' '+a.name,a,'shape'));}
+function outsideRoi(){  // motion ROIs that stick out of the analysis crop (a little slack for hand-drawn edges)
+  const r=zones.roi, t=0.01; if(!r)return [];  // no crop: the AI sees the whole frame
+  return zones.motion_roi.map((s,i)=>[bboxOf(s),i]).filter(([b])=>b[0]<r[0]-t||b[1]<r[1]-t||b[0]+b[2]>r[0]+r[2]+t||b[1]+b[3]>r[1]+r[3]+t)
+    .map(([,i])=>mlabel(i));}
 const mlabel=i=>zones.motion_roi.length>1?'mROI'+(i+1):'mROI';
 function render(){
   const ov=$('#ov'); ov.innerHTML=''; $('#tags').innerHTML=''; $('#handles').innerHTML='';
@@ -198,6 +204,8 @@ function render(){
   const li=(s,cls,label,idx)=>`<li><span class="k">${label}</span><span>${desc(s)} <button data-cls="${cls}" data-i="${idx}">&times;</button></span></li>`;
   $('#l-roi').innerHTML=zones.roi?li(zones.roi,'roi','ROI',-1):'<li class="k">none</li>';
   $('#l-motion_roi').innerHTML=zones.motion_roi.length?zones.motion_roi.map((s,i)=>li(s,'motion_roi',mlabel(i),i)).join(''):'<li class="k">none &middot; the whole frame</li>';
+  const out=outsideRoi();
+  if(out.length)$('#l-motion_roi').innerHTML+=`<li class="outside">&#9888; ${out.join(', ')} reach${out.length>1?'':'es'} outside the analysis ROI: motion there wakes the AI, but the AI never sees that part of the frame</li>`;
   $('#l-motion_mask').innerHTML=zones.motion_mask.length?zones.motion_mask.map((s,i)=>li(s,'motion_mask','m'+(i+1),i)).join(''):'<li class="k">none</li>';
   $('#l-exclude').innerHTML=zones.exclude.length?zones.exclude.map((z,i)=>`<li class="zx"><span class="k">x${i+1}</span><span>${isPoly(z.shape)?z.shape.poly.length+' pts':'rect'} `+
     `<button class="mode" data-i="${i}" title="switch what this zone hides">${MODE[z.mode]}</button> `+

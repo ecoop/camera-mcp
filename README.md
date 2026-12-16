@@ -384,6 +384,9 @@ polygon is `{"poly": [[x, y], ...]}` beside the `[x, y, w, h]` rectangles.
 still cut holes in them. Draw another with the **motion ROI** tool and it's added, not swapped in.
 In `cameras.yaml` or `zones.json`, `motion_roi` takes one shape, as before, or a list of them. A
 camera with one keeps it in the single-shape form, so an older version still reads the file.
+The editor lists the zones in the order they apply (motion ROI and mask, then the analysis ROI,
+then exclude and alert), and warns when a motion ROI reaches outside the analysis ROI: motion
+there would wake the detector for a part of the frame it never looks at.
 
 **Changing the analysis ROI.** A visit's boxes are stored as fractions of the analysis ROI in
 effect when it was analysed, and each visit records that ROI (`visits.roi`). So after the ROI
