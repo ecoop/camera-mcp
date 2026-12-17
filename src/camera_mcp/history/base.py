@@ -182,12 +182,13 @@ class LogReader:
 
     @staticmethod
     def _hidden(db: sqlite3.Connection, where: str, params: list, col: str = "") -> int:
-        """How many visits matching `where` the unnamed-visit gate hid (0 for an older log)."""
+        """How many visits matching `where` were hidden as likely junk (0 for an older log). Swoops are
+        hidden too but aren't junk, so they aren't counted here (find_visits(taxon="swoop") lists them)."""
         if not _gated(db):
             return 0
         alias = f" {col.rstrip('.')}" if col else ""
-        return db.execute(f"SELECT COUNT(*) FROM visits{alias} WHERE {where} AND {col}suppressed IS NOT NULL",
-                          params).fetchone()[0]
+        return db.execute(f"SELECT COUNT(*) FROM visits{alias} WHERE {where} AND {col}suppressed IS NOT NULL"
+                          f" AND {col}suppressed != 'swoop'", params).fetchone()[0]
 
     @staticmethod
     def _as_tagged(db: sqlite3.Connection) -> tuple[str, list]:

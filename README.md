@@ -210,6 +210,24 @@ Settings, site-wide under `monitor:` or per camera: `pre_seconds`, `post_seconds
 `visit_close_seconds`, `min_box_conf`, `max_boxes`, `save_people_images` (default true),
 `detect_vehicles` (default false; for a driveway camera) and `training_capture`.
 
+**Swoops.** A hawk swooping at a feeder is past in under a second, usually through open air outside
+the motion ROIs, and the detector (about a frame a second, on a crop) rarely gets a usable look. So
+with `swoop: true` on a camera, the motion stage, which sees every low-res frame, also watches the
+**whole frame** (motion masks still apply, motion ROIs don't) for a large patch that travels far,
+nearly straight, in a second or two. Each one is kept as a short clip, with a still and a thumbnail
+of the frame that shows it best. It's logged as a hidden visit labelled `swoop`, left out of counts
+and the usual views. Pick **swoop** in the species menu to see them, and tag each with what it
+was. The morning brief says how many there are. Swaying branches go nowhere, lighting changes (a
+porch light, dusk exposure) are skipped, and long thin patches (a clothesline lit by the infrared)
+are left out, so what remains is worth a look, not proof of a hawk. On two days of saved clips the
+default settings picked out only people walking through the backyard, but about 20 squirrels a
+day sprinting along a fence top, so turn it on where hawks hunt. Settings, per camera:
+`swoop_min_size` (0.003 of the frame), `swoop_max_size` (0.25), `swoop_min_travel` (0.25 frame
+widths), `swoop_max_seconds` (1.5), `swoop_min_frames` (3), `swoop_cooldown_seconds` (30) and
+`swoop_daily_cap` (40). Try settings on footage before turning it on:
+
+    python -m camera_mcp.swoop scan data/clips/backyard/2026-12-16/*.mp4 --camera backyard
+
 **Learned scenery.** Fixed objects that the detector keeps mistaking for an animal or a person
 (an empty feeder, a cloth on a rail, clothespins on a line) are learned after 5 sightings over 10
 minutes at the same place and size, and ignored from then on (`data/scenery/`). Named animals are

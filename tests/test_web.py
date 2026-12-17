@@ -542,6 +542,28 @@ def test_a_visit_can_be_shown_or_hidden_by_hand(tmp_path):
     assert 'id="hidebtn"' in page and "function toggleHidden" in page
 
 
+def test_swoops_are_hidden_until_asked_for(tmp_path):
+    """A swoop is a hidden visit with a clip and no boxes: out of the usual list and counts, listed
+    when "swoop" is picked from the species menu, and openable in the viewer."""
+    import time
+    from camera_mcp.config import Camera
+    from camera_mcp.store import Store
+    from camera_mcp.web import build_app
+    _one_visit(tmp_path)
+    store = Store(tmp_path / "monitor.db")
+    sid = store.add_swoop("fence", time.time() - 60, time.time() - 59.2, 4, clip="clips/fence/s.mp4",
+                          clip_start=time.time() - 65)
+    store.close()
+    c = starlette_testclient.TestClient(build_app({"fence": Camera("fence", "f.mp4")}, tmp_path, None))
+    usual = c.get("/api/visits?since=1h").json()
+    assert [v["id"] for v in usual["visits"]] == [1] and usual["hidden"] == 0  # hidden, but not as junk
+    swoops = c.get("/api/visits?since=1h&taxon=swoop").json()["visits"]
+    assert [(v["id"], v["label"], v["suppressed"]) for v in swoops] == [(sid, "swoop", "swoop")]
+    assert "swoop" in c.get("/api/species").json()["species"]
+    boxes = c.get(f"/api/visit/{sid}/boxes")
+    assert boxes.status_code == 200
+
+
 def test_visit_hide_is_blocked_when_readonly(tmp_path, monkeypatch):
     monkeypatch.setenv("CAMERA_MCP_WEB_READONLY", "1")
     from camera_mcp.config import Camera

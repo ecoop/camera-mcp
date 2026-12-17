@@ -128,3 +128,14 @@ def test_build_subject_leads_with_species(tmp_path):
     assert subject.startswith("Recent visitors")
     assert "raccoon" in subject or "northern raccoon" in subject  # an identified species, not "animal"
     assert "animal" not in subject and "mammal" not in subject
+
+
+def test_brief_points_at_swoops_but_does_not_count_them_as_visits(tmp_path):
+    history = _history(tmp_path, with_critters=False)
+    assert "Swoops" not in build_brief(history, since="14h")
+    store = Store(tmp_path / "data" / "monitor.db")
+    store.add_swoop("backyard", NOW - 2 * H, NOW - 2 * H + 0.8, 4, clip="clips/backyard/s.mp4")
+    store.close()
+    brief = build_brief(history, since="14h")
+    assert "Swoops to look at: 1 on backyard" in brief and "species menu: swoop" in brief
+    assert "swoop 1" not in brief and "Total: 2 visits" in brief  # hidden: not in the tally

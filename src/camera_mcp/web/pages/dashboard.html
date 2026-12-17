@@ -853,7 +853,9 @@ async function loadBoxData(){if(boxData)return; try{boxData=await (await fetch('
 function drawBoxes(){const svg=$('#boxov'), m=activeMedia();
   svg.style.width=(m.clientWidth||m.offsetWidth)+'px'; svg.style.height=(m.clientHeight||m.offsetHeight)+'px';
   if(!boxesOn||!boxData||(mode==='image'&&(stillFB||!stillReady()))){svg.style.display='none';renderBoxTag();return;}  // the thumbnail is a crop
-  if(!boxData.frames||!boxData.frames.length){svg.innerHTML='<text x="2" y="7">no boxes stored</text>';svg.style.display='block';return;}
+  if(!boxData.frames||!boxData.frames.length){  // a swoop never has boxes: it was caught on motion alone
+    if(tileOf(curVisit)?.dataset.sup==='swoop'){svg.style.display='none';renderBoxTag();return;}
+    svg.innerHTML='<text x="2" y="7">no boxes stored</text>';svg.style.display='block';return;}
   const f=shownFrame(); let s='';
   (f.boxes||[]).forEach(b=>{const x=b.x*100,y=b.y*100,w=b.w*100,h=b.h*100, t=b.tag;
     const cls=(t?'t-'+t.verdict:'t-none')+(t&&t.source==='visit'?' inh':'')+(selBox&&selBox.ts===f.ts&&selBox.i===b.i?' sel':'');

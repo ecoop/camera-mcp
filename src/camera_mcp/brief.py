@@ -73,6 +73,16 @@ def build_brief(history: History, since: str = "14h") -> str:
     if cats:
         lines.append(f"\U0001f408 Cats at feeders: {_count(cats)} — {_times(cats)}")
 
+    # Swoops (swoop.py): fast crossings kept as hidden clips, worth a look for a hawk.
+    try:
+        swoops = history.find_visits(since=since, taxon="swoop", limit=50)["visits"]
+    except HistoryError:
+        swoops = []
+    if swoops:
+        where = sorted({v["camera"] for v in swoops})
+        lines.append(f"\U0001f985 Swoops to look at: {len(swoops)} on {', '.join(where)} — {_times(swoops)}"
+                     " (species menu: swoop)")
+
     # Overall counts by group.
     rows = [r for r in summary["rows"] if r["key"] not in ("person",)]
     if rows:

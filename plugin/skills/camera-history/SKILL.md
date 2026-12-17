@@ -72,6 +72,9 @@ watched, but brief visitors were easier to miss. Motion it was too far behind to
 - **Hidden visits.** Visits a gate or an exclusion zone judged to be junk are left out and counted
   in `hidden`; `find_visits(since="24h", include_suppressed=true)` lists them with the reason. Mention
   a large `hidden` count only if it bears on the question.
+- **Swoops.** On cameras that turn them on, something big crossing the frame fast is kept as a
+  hidden visit labelled "swoop", with a clip but no identification. `find_visits(taxon="swoop")`
+  lists them. When asked about hawks, mention any as possible swoops to look at, not as hawks.
 - **"Looks moved".** `looks_moved_since` is a sensitive check that also trips on changing light,
   often on several cameras at once. Treat it as a weak hint; don't let it cast doubt on a count by
   itself.
