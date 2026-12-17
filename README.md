@@ -561,6 +561,13 @@ suggests with the model in use, appends its scores and decision to
 `data/tagmodel/nightly.jsonl`, and trims the feature cache to tagged boxes and the visits just
 scored, so it doesn't grow without end.
 
+The **Analytics** page's "Tag model · nightly retrain" panel shows the last 30 nights. It gives the
+model in use, then one row a night: switched or kept, both models' scores on the test week (the
+better in bold), how many tagged boxes they were tested on and how many untagged visits were
+scored. The morning brief has one line on last night ("🧠 Tag model: kept Dec 16 (last night's
+was worse at naming the animal; 1,753 test boxes)"). Both warn when no run has been logged for 26
+hours. `/api/tagmodel/nightly?days=30` returns the same records.
+
 ## Benchmark
 
 ```bash

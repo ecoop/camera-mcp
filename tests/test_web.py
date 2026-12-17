@@ -1290,3 +1290,11 @@ def test_box_offsets_count_from_the_clips_recorded_start(tmp_path):
     c = starlette_testclient.TestClient(build_app({"alley": cam}, tmp_path, None))
     assert c.get("/api/visit/1/boxes").json()["frames"][0]["offset"] == 110.0
     assert c.get("/api/visit/2/boxes").json()["frames"][0]["offset"] == 415.0  # 410 + the 5 s pre-roll
+
+
+def test_tagmodel_nightly_endpoint(client, tmp_path):
+    import json
+    assert client.get("/api/tagmodel/nightly").json()["runs"] == []
+    assert client.get("/api/tagmodel/nightly?days=x").status_code == 400
+    page = client.get("/analytics").text
+    assert 'id="tmn"' in page and "loadNightly();" in page and "/api/tagmodel/nightly?days=30" in page

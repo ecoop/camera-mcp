@@ -564,6 +564,67 @@ def suggest(history: History, data_dir: Path, *, since: str = "3d", model_dir: P
     return written
 
 
+STALE_HOURS = 26  # a nightly run older than this is missing: the job didn't run, or failed before it logged
+MEASURES = {"real": "telling real from false", "group": "naming the animal"}
+
+
+def nightly_runs(data_dir: Path, days: int = 30, now: datetime | None = None) -> dict:
+    """The nightly retrains of the last `days` (data/tagmodel/nightly.jsonl, oldest first), for the
+    dashboard and the brief: {"runs", "in_use", "last", "hours_since", "stale"}. `in_use` is the run
+    data/tagmodel/current names; `stale` says the last run is over STALE_HOURS old (or there's none,
+    though a model was trained by hand). Lines that don't parse are skipped."""
+    now = now or datetime.now().astimezone()
+    recs: list[tuple[datetime, dict]] = []
+    try:
+        lines = (data_dir / "tagmodel" / "nightly.jsonl").read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+            recs.append((datetime.fromisoformat(rec["at"]), rec))
+        except (ValueError, KeyError, TypeError):
+            continue
+    runs = [rec for at, rec in recs if (now - at).total_seconds() <= days * 86400]
+    try:
+        in_use = (data_dir / "tagmodel" / "current").read_text().strip() or None
+    except OSError:
+        in_use = None
+    last = recs[-1][1] if recs else None
+    hours = round((now - recs[-1][0]).total_seconds() / 3600, 1) if recs else None
+    trained = any((data_dir / "tagmodel").glob("*/model.pt"))
+    return {"runs": runs, "in_use": in_use, "last": last, "hours_since": hours,
+            "stale": (hours is None and trained) or (hours is not None and hours > STALE_HOURS)}
+
+
+def model_day(stamp: str | None) -> str:
+    """A run's folder name (20261216-0330) as the day it was trained ("Dec 16"), else as it is."""
+    try:
+        return datetime.strptime(stamp or "", "%Y%m%d-%H%M").strftime("%b %-d")
+    except ValueError:
+        return stamp or "none"
+
+
+def nightly_line(info: dict) -> str | None:
+    """One line on the last nightly retrain for the morning brief (nightly_runs), or None if it has
+    never run and nothing was trained."""
+    last = info["last"]
+    if last is None:
+        return "\u26a0\ufe0f Tag model: the nightly retrain has never run (deploy/install-tagmodel.sh)" if info["stale"] else None
+    when = datetime.fromisoformat(last["at"]).strftime("%b %-d %H:%M")
+    if info["stale"]:
+        return f"\u26a0\ufe0f Tag model: no nightly retrain since {when} (see data/tagmodel.log)"
+    boxes = f"; {last['test_boxes']:,} test boxes" if last.get("test_boxes") else ""
+    if not last.get("candidate"):
+        return f"\U0001f9e0 Tag model: kept {model_day(last.get('kept'))}, no new model ({last.get('why')})"
+    if last.get("kept") == last["candidate"]:
+        return f"\U0001f9e0 Tag model: switched to {model_day(last['candidate'])} (as good or better{boxes})"
+    why = str(last.get("why", ""))
+    for k, words in MEASURES.items():
+        why = why.replace(k, words) if why.startswith("worse at") else why
+    return f"\U0001f9e0 Tag model: kept {model_day(last.get('kept'))} (last night's was {why}{boxes})"
+
+
 def read_suggestions(data_dir: Path) -> dict:
     """data/tagmodel/suggestions.json, or an empty set of suggestions if there's none yet."""
     try:
