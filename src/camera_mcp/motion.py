@@ -21,6 +21,29 @@ from camera_mcp.config import MonitorSettings
 from camera_mcp.zones import is_poly, Shape
 
 
+def keep_mask(size: tuple[int, int], ignore: tuple[Shape, ...] = (), areas: tuple[Shape, ...] = ()) -> np.ndarray | None:
+    """A 0/1 pixel mask at `size` (h, w): 1 where change counts. With `areas`, only inside one of them;
+    never inside an `ignore` shape. None when there are neither (everything counts)."""
+    if not (ignore or areas):
+        return None
+    h, w = size
+    keep = np.zeros((h, w), np.uint8) if areas else np.ones((h, w), np.uint8)
+
+    def fill(shape: Shape, value: int) -> None:  # rasterised once; per frame it's a single multiply
+        if is_poly(shape):
+            pts = np.array([[round(x * w), round(y * h)] for x, y in shape], np.int32)
+            cv2.fillPoly(keep, [pts], value)
+        else:
+            x, y, rw, rh = shape
+            keep[int(y * h):int((y + rh) * h), int(x * w):int((x + rw) * w)] = value
+
+    for shape in areas:  # a union: change in any one area counts
+        fill(shape, 1)
+    for shape in ignore:
+        fill(shape, 0)
+    return keep
+
+
 class MotionDetector:
     """Pixels that differ from a running-average background, judged two ways: the share of
     the whole frame that changed (a person, a cat close up), or the largest compact patch of
@@ -42,27 +65,11 @@ class MotionDetector:
         self.background: np.ndarray | None = None
         self.largest_blob = 0.0  # the last frame's largest patch of change, as a fraction of the frame
         self._keep: np.ndarray | None = None  # pixel mask (1 = counts), built when the frame size is known
+        self.raw: np.ndarray | None = None  # the last frame's change mask over the whole frame, before any zone
 
     def _build_keep(self, shape: tuple[int, int]) -> np.ndarray | None:
         """A 0/1 mask at the frame's size: 1 where motion counts, 0 outside the areas and in ignored regions."""
-        if not (self.ignore or self.areas):
-            return None
-        h, w = shape
-        keep = np.zeros((h, w), np.uint8) if self.areas else np.ones((h, w), np.uint8)
-
-        def fill(shape: Shape, value: int) -> None:  # rasterised once; per frame it's a single multiply
-            if is_poly(shape):
-                pts = np.array([[round(x * w), round(y * h)] for x, y in shape], np.int32)
-                cv2.fillPoly(keep, [pts], value)
-            else:
-                x, y, rw, rh = shape
-                keep[int(y * h):int((y + rh) * h), int(x * w):int((x + rw) * w)] = value
-
-        for shape in self.areas:  # a union: motion in any one area counts
-            fill(shape, 1)
-        for shape in self.ignore:
-            fill(shape, 0)
-        return keep
+        return keep_mask(shape, self.ignore, self.areas)
 
     def update(self, gray: np.ndarray) -> float:
         """Feed one grayscale frame; return the fraction of pixels that changed."""
@@ -72,10 +79,10 @@ class MotionDetector:
             self._keep = self._build_keep(frame.shape)
             self.largest_blob = 0.0
             return 0.0
-        mask = (cv2.absdiff(frame, self.background) > self.threshold).astype(np.uint8)
+        mask = self.raw = (cv2.absdiff(frame, self.background) > self.threshold).astype(np.uint8)
         cv2.accumulateWeighted(frame, self.background, self.adapt)
         if self._keep is not None:
-            mask *= self._keep  # drop change in ignored regions / outside the areas before it can count
+            mask = mask * self._keep  # drop change in ignored regions / outside the areas before it can count
         changed = float(mask.mean())
         self.largest_blob = 0.0
         if changed > 0:

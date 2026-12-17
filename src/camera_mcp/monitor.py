@@ -52,6 +52,7 @@ from camera_mcp.probe import ProbeError, probe_stream
 from camera_mcp.recorder import _tail, stop_process, stop_stale_recorder, watcher_args
 from camera_mcp.scenery import Scenery
 from camera_mcp.store import Store
+from camera_mcp.swoop import Swoop, SwoopDetector, clip_moment
 from camera_mcp.times import iso
 from camera_mcp.view import ViewCheck, is_colour, is_infrared
 from camera_mcp.visits import Visit, VisitTracker
@@ -112,6 +113,35 @@ def clip_window(visit: Visit, pre: float, post: float, max_len: float) -> tuple[
     return max(start, end - max_len), end
 
 
+def frame_at(clip: Path, offset: float) -> np.ndarray | None:
+    """The full-resolution frame `offset` seconds into a clip (RGB), or None if ffmpeg couldn't."""
+    try:
+        r = subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", f"{max(0.0, offset):.2f}",
+                            "-i", str(clip), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+                           capture_output=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    img = cv2.imdecode(np.frombuffer(r.stdout, np.uint8), cv2.IMREAD_COLOR) if r.stdout else None
+    return None if img is None else cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+
+
+def swoop_crop(frame: np.ndarray, bbox: tuple[float, float, float, float]) -> np.ndarray:
+    """A swoop's thumbnail: the part of the frame it crossed, with room around it, at least a quarter
+    of the frame wide, 4:3, and no wider than 640 pixels."""
+    h, w = frame.shape[:2]
+    x, y, bw, bh = bbox
+    cx, cy = (x + bw / 2) * w, (y + bh / 2) * h
+    cw = min(w, max(w / 4, bw * w * 1.3, bh * h * 1.3 * 4 / 3))
+    ch = min(h, cw * 3 / 4)
+    cw = ch * 4 / 3
+    x0 = int(min(max(cx - cw / 2, 0), w - cw))
+    y0 = int(min(max(cy - ch / 2, 0), h - ch))
+    out = frame[y0:y0 + int(ch), x0:x0 + int(cw)]
+    if out.shape[1] > 640:
+        out = cv2.resize(out, (640, round(out.shape[0] * 640 / out.shape[1])), interpolation=cv2.INTER_AREA)
+    return out
+
+
 def encode_still(full: np.ndarray) -> bytes | None:
     """A full decoded frame (RGB) as JPEG bytes: the visit's still, the exact frame its boxes came
     from. imencode, not imwrite: SpeciesNet's yolov5 replaces cv2.imwrite with a 2-argument version."""
@@ -150,6 +180,10 @@ class CameraWorker:
         self.stop = stop
         self.motion = MotionDetector(self.s, ignore=camera.motion_mask, areas=camera.motion_roi)
         self.windows = MotionWindows(self.s.quiet_seconds)
+        # Swoops (swoop.py): on the motion frames, over the whole frame (motion masks still apply), if turned on.
+        self.swoops = SwoopDetector(self.s, ignore=camera.motion_mask) if self.s.swoop else None
+        self.pending_swoops: list[Swoop] = []  # waiting for their post-roll to reach disk
+        self._swoop_day: tuple[str, int] = ("", 0)  # (local date, swoops kept that day), for the daily cap
         self.view = ViewCheck(data_dir / "views", camera.name, every=self.s.view_check_seconds,
                               threshold=self.s.view_threshold)
         self.pending: list[Window] = []  # closed, waiting for their post-roll to reach disk
@@ -190,7 +224,8 @@ class CameraWorker:
     @property
     def done(self) -> bool:
         return (self.recorder_done.is_set() and self.watcher_done.is_set() and not self.pending
-                and not self.pending_visits and (self.analyzer is None or self.analysis_finished.is_set()))
+                and not self.pending_visits and not self.pending_swoops
+                and (self.analyzer is None or self.analysis_finished.is_set()))
 
     def _active_now(self) -> bool:
         """Is the camera inside its watch window right now? (Always, with no window.)"""
@@ -297,6 +332,8 @@ class CameraWorker:
                 closed = self.windows.close()
             if closed:
                 self._closed(closed)
+            if self.swoops and (swoop := self.swoops.flush()):
+                self._swooped(swoop)
             self.watcher_done.set()
 
     def _read_frames(self, proc: subprocess.Popen, width: int, height: int) -> int:
@@ -316,6 +353,8 @@ class CameraWorker:
             gray = frame[:luma].reshape(height, width)
             changed = self.motion.update(gray)
             moving = self.motion.is_motion(changed)
+            if self.swoops and (swoop := self.swoops.update(now, self.motion.raw)):
+                self._swooped(swoop)
             with self.lock:
                 was_open = self.windows.open is not None
                 closed = self.windows.feed(now, changed, moving)
@@ -355,6 +394,64 @@ class CameraWorker:
             self.recent_windows = [w for w in self.recent_windows if window.start - w[1] < 600]
             self.recent_windows.append((window.start, window.last_motion))
 
+    def _swooped(self, swoop: Swoop) -> None:
+        """Something big crossed the frame fast: keep a clip of it, up to the daily cap."""
+        day = datetime.fromtimestamp(swoop.start, self.tz).strftime("%Y-%m-%d")
+        kept = self._swoop_day[1] if self._swoop_day[0] == day else 0
+        if kept >= self.s.swoop_daily_cap:
+            if kept == self.s.swoop_daily_cap:
+                log.warning("%s: %d swoops today, the daily cap; no more clips until tomorrow (swoop_daily_cap)",
+                            self.camera.name, kept)
+                self._swoop_day = (day, kept + 1)
+            return
+        self._swoop_day = (day, kept + 1)
+        log.info("%s: swoop: a patch crossed %.2f of the frame in %.1fs (%d frames)", self.camera.name,
+                 swoop.travel, swoop.end - swoop.start, swoop.frames)
+        with self.lock:
+            self.pending_swoops.append(swoop)
+
+    def _finish_swoops(self, final: bool) -> None:
+        with self.lock:
+            pending = list(self.pending_swoops)
+        if not pending:
+            return
+        segments = ringbuffer.list_segments(self.seg_dir)
+        for swoop in pending:
+            clip_from, clip_end = swoop.start - self.s.pre_seconds, swoop.end + self.s.post_seconds
+            if not (final or any(seg.start > clip_end for seg in segments)):
+                continue  # the post-roll isn't on disk yet
+            clip = clip_start = thumbnail = still = night = None
+            stamp = datetime.fromtimestamp(swoop.start, timezone.utc)
+            rel = f"{stamp:%Y-%m-%d}/{stamp:%H%M%SZ}-swoop.jpg"
+            try:
+                usable = segments if self.recorder_done.is_set() else segments[:-1]
+                clip, clip_start = self._write_clip(ringbuffer.covering(usable, clip_from, clip_end), swoop.start,
+                                                    f"{stamp:%H%M%SZ}-swoop.mp4")
+                frame = None
+                if clip:
+                    at, box = swoop.mid - clip_start, swoop.bbox
+                    if (moment := clip_moment(str(self.data_dir / clip), at)) is not None:
+                        at, box = moment  # the frame it shows best (the two streams aren't quite in step)
+                    frame = frame_at(self.data_dir / clip, at)
+                if frame is not None:
+                    thumb = watermark(swoop_crop(frame, box), self.camera.short)
+                    night = is_infrared(thumb)
+                    for folder, img in (("media", thumb), ("stills", frame)):
+                        out = self.data_dir / folder / self.camera.name / rel
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        if (jpeg := encode_still(img)) is not None:
+                            out.write_bytes(jpeg)
+                            if folder == "media":
+                                thumbnail = str(out.relative_to(self.data_dir))
+                            else:
+                                still = str(out.relative_to(self.data_dir))
+            except Exception:  # keep the swoop even if its media can't be written
+                log.exception("%s: couldn't save media for a swoop", self.camera.name)
+            self.store.add_swoop(self.camera.name, swoop.start, swoop.end, swoop.frames, clip=clip,
+                                 clip_start=clip_start, thumbnail=thumbnail, still=still, night=night)
+            with self.lock:
+                self.pending_swoops.remove(swoop)
+
     # ---- housekeeping -------------------------------------------------------------
 
     def _housekeep(self) -> None:
@@ -366,6 +463,7 @@ class CameraWorker:
             finished = self.recorder_done.is_set() and self.watcher_done.is_set()
             steps = [lambda: self.analyzer and self._schedule(finished),
                      lambda: self._finish_pending(final=finished),
+                     lambda: self._finish_swoops(final=finished),
                      lambda: self._finish_visits(final=finished and self.analysis_finished.is_set())]
             if finished or time.monotonic() - last_prune >= PRUNE_EVERY:  # it reads every segment's time
                 steps.append(self._prune)
@@ -532,7 +630,7 @@ class CameraWorker:
         with self.lock:
             starts = [w.start for w in self.pending] + ([self.windows.open.start] if self.windows.open else [])
             starts += list(self.queued.values()) + [v.start for v in self.pending_visits]
-            starts += [v.start for v in self.tracker.open.values()]
+            starts += [v.start for v in self.tracker.open.values()] + [s.start for s in self.pending_swoops]
         if starts:
             keep = min(keep, min(starts) - self.s.pre_seconds - self.s.segment_seconds)
         ringbuffer.prune(self.seg_dir, keep)

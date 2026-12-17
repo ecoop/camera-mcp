@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -721,6 +722,36 @@ def test_monitor_records_one_window_and_a_clip(tmp_path, still_move_still):
     assert (clip.width, clip.height) == (640, 360)
     status = db.execute("SELECT state, error FROM camera_status WHERE camera = 'demo'").fetchone()
     assert tuple(status) == ("stopped", None)
+
+
+@needs_ffmpeg
+def test_monitor_keeps_a_hidden_clip_of_a_swoop(tmp_path):
+    """A box flashing across the frame in under a second becomes a hidden "swoop" visit with a clip,
+    a still and a thumbnail, even with no detector, and only on a camera that turned swoops on."""
+    path = tmp_path / "swoop.mp4"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error",
+         "-f", "lavfi", "-i", "color=c=gray:s=640x360:r=10:d=12",
+         "-f", "lavfi", "-i", "color=c=white:s=60x60:r=10:d=12",
+         "-filter_complex", "[0][1]overlay=x='20+700*(t-5)':y=150:enable='between(t,5,5.8)'",
+         "-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+    settings = MonitorSettings(pre_seconds=1, post_seconds=1, quiet_seconds=2, swoop=True)
+    data = tmp_path / "data"
+    Monitor([Camera("yard", str(path), monitor=settings), Camera("off", str(path), monitor=replace(settings, swoop=False))],
+            data).run(duration=60)
+    db = sqlite3.connect(data / "monitor.db")
+    db.row_factory = sqlite3.Row
+    swoops = db.execute("SELECT * FROM visits WHERE label = 'swoop'").fetchall()
+    assert [r["camera"] for r in swoops] == ["yard"]
+    v = swoops[0]
+    assert v["grp"] == "swoop" and v["suppressed"] == "swoop" and v["clip_start"]
+    for key in ("clip", "still", "thumbnail"):
+        assert (data / v[key]).stat().st_size > 0, key
+    zero = datetime.fromisoformat(db.execute("SELECT started_at FROM camera_uptime WHERE camera = 'yard'")
+                                  .fetchone()[0]).timestamp()
+    assert 4.5 <= datetime.fromisoformat(v["started_at"]).timestamp() - zero <= 6.5
 
 
 @pytest.fixture

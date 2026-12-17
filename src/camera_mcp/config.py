@@ -79,6 +79,16 @@ class MonitorSettings:
     save_people_images: bool = True  # keep a thumbnail and clip for person visits
     detect_vehicles: bool = False  # log vehicles (for a driveway camera); elsewhere they're false alarms
     training_capture: bool = False  # keep a clip of every motion window, animal or not (training data)
+    # Swoops (swoop.py): a big patch of change crossing the frame fast, on the motion stream alone, saved as a
+    # short hidden clip whatever the detector made of it. Off by default; try settings with `python -m camera_mcp.swoop scan`.
+    swoop: bool = False
+    swoop_min_size: float = 0.003  # its patch is at least this share of the frame (a hawk near a feeder: ~0.005-0.03)...
+    swoop_max_size: float = 0.25  # ...and at most this (a cloud's shadow or the switch to infrared changes most of it)
+    swoop_min_travel: float = 0.25  # it gets at least this far, in frame widths...
+    swoop_max_seconds: float = 1.5  # ...within this long...
+    swoop_min_frames: int = 3  # ...seen in at least this many motion frames (at motion_fps)
+    swoop_cooldown_seconds: float = 30.0  # at most one swoop clip per camera this often
+    swoop_daily_cap: int = 40  # and at most this many a day (local time), so wind can't fill the disk
 
 
 @dataclass(frozen=True)

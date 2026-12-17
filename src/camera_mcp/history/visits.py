@@ -35,7 +35,8 @@ class VisitQueries:
         `favorites_only`: just the starred ones, from any time (the window is ignored) and hidden
         or not: a favourite is a keeper wherever it is. `note`: starred visits whose note has every
         one of these words (any case), likewise from any time. `before_id`: the next page, the visits
-        listed after that one (`total` and `hidden` still count the whole window)."""
+        listed after that one (`total` and `hidden` still count the whole window). Asking for swoops
+        (taxon "swoop", see swoop.py) lists them although they're hidden: they're kept for looking at."""
         now = time.time()
         t0, t1 = parse_when(since, now, self.tz), parse_when(until, now, self.tz)
         words = _note_words(note or "")
@@ -43,6 +44,8 @@ class VisitQueries:
             favorites_only = True
         if favorites_only:
             t0, include_suppressed = 0.0, True
+        if (taxon or "").strip().lower() == "swoop":
+            include_suppressed = True
         names = self._camera_names(cameras, tag)
         with closing(self._db()) as db:
             where, params = self._where(t0, t1, names, taxon, min_score, col="v.")

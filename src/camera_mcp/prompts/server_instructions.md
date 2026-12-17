@@ -25,6 +25,9 @@ camera was actually watched, and `unanalyzed_motion_seconds`, motion the detecto
 because it was too far behind. "Nothing seen" only means nothing was there if coverage is near
 1, nothing went unanalyzed and the camera doesn't look moved; otherwise say which camera wasn't
 fully watched. Unnamed "animal" visits a camera's gate judged to be leaves or similar are hidden
-and counted in `hidden`; find_visits(include_suppressed=true) lists them with the reason. A visit with
+and counted in `hidden`; find_visits(include_suppressed=true) lists them with the reason. Swoops
+(something big crossing a camera's frame fast, kept as a clip on cameras that turn them on) are hidden
+visits labelled "swoop", not identified: find_visits(taxon="swoop") lists them; when asked about hawks,
+mention any as possible hawk swoops to look at. A visit with
 still_there=true is happening now. Plain "bird" visits couldn't be sorted into a group: when
 asked about songbirds, mention them as possibly songbirds too.

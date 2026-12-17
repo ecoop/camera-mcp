@@ -236,6 +236,22 @@ class Store:
             )
             return int(cur.lastrowid)
 
+    def add_swoop(self, camera: str, start: float, end: float, frames: int, *, clip: str | None,
+                  clip_start: float | None = None, thumbnail: str | None = None, still: str | None = None,
+                  night: bool | None = None) -> int:
+        """Store a swoop (swoop.py) as a visit labelled "swoop", hidden (suppressed "swoop") so it stays
+        out of counts and the usual views until someone looks: the species menu's "swoop" shows them.
+        It has no detector boxes; tagging it says what it was."""
+        with self._lock:
+            cur = self._db.execute(
+                "INSERT INTO visits (camera, started_at, ended_at, label, taxonomy, grp, score, frames, max_count,"
+                " thumbnail, clip, still, model, suppressed, night, roi, clip_start)"
+                " VALUES (?, ?, ?, 'swoop', '', 'swoop', 1.0, ?, 1, ?, ?, ?, 'motion', 'swoop', ?, ?, ?)",
+                (camera, iso(start), iso(end), frames, thumbnail, clip, still,
+                 None if night is None else int(bool(night)), roi_json(None),
+                 None if clip_start is None else iso(clip_start)))
+            return int(cur.lastrowid)
+
     def open_visit(self, visit, *, model: str, roi=None) -> int:
         """Record a visit as soon as its animal arrives, so "is anything there now?" sees it. `roi`:
         the analysis crop its boxes are fractions of (None: the whole frame)."""
