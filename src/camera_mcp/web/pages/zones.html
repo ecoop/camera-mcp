@@ -5,7 +5,10 @@
 :root{--paper:#f5f4ef;--frame:#fff;--ink:#2c2b27;--muted:#6d6a60;--line:#d3d0c6;--chrome:#eceae2;
   --accent:#5b6b8c;--accent-soft:#dde3ee;--good:#4f7a52;--warn:#a5514a;--excl:#9a6a12;--alert:#9c3d7a;
   --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
-  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  /* each zone kind's colour (its outline, fill, tag and tool button); your picks override these (zoneStyle) */
+  --c-roi:var(--accent);--c-motion_roi:var(--good);--c-motion_mask:var(--warn);--c-exclude:var(--excl);--c-alert:var(--alert);
+  --zw:2px;--zfill:.16;}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#12141a;--frame:#191c22;
   --ink:#d6d9e0;--muted:#868b95;--line:#353a45;--chrome:#20242c;--accent:#8fa6cf;--accent-soft:#28324a;
   --good:#7fae82;--warn:#d98b83;--excl:#d9a441;--alert:#d58bbd;}}
@@ -29,11 +32,11 @@ button:disabled{opacity:.5;cursor:default}
 .tools label{font-family:var(--mono);font-size:.72rem;border:1px solid var(--line);border-radius:999px;
   padding:.2rem .6rem;cursor:pointer;color:var(--muted);display:inline-flex;gap:.3rem;align-items:center}
 .tools input{accent-color:var(--accent)}
-.tools label.roi.on{color:var(--accent);border-color:var(--accent)}
-.tools label.motion_roi.on{color:var(--good);border-color:var(--good)}
-.tools label.motion_mask.on{color:var(--warn);border-color:var(--warn)}
-.tools label.exclude.on{color:var(--excl);border-color:var(--excl)}
-.tools label.alert.on{color:var(--alert);border-color:var(--alert)}
+.tools label.roi.on{color:var(--c-roi);border-color:var(--c-roi)}
+.tools label.motion_roi.on{color:var(--c-motion_roi);border-color:var(--c-motion_roi)}
+.tools label.motion_mask.on{color:var(--c-motion_mask);border-color:var(--c-motion_mask)}
+.tools label.exclude.on{color:var(--c-exclude);border-color:var(--c-exclude)}
+.tools label.alert.on{color:var(--c-alert);border-color:var(--c-alert)}
 .tools label.shape.on{color:var(--ink);border-color:var(--ink)}
 .tools label.dis{opacity:.4;cursor:default}
 .stage{position:relative;border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--chrome);
@@ -46,19 +49,27 @@ button:disabled{opacity:.5;cursor:default}
 #ov{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;overflow:visible}
 .stage.panning #ov,.stage.pan #ov{cursor:grab}
 #ov{--z:1}
-#ov .z{stroke-width:calc(2px / var(--z));vector-effect:non-scaling-stroke}  /* the zone's edge is the line's centre */
-#ov .roi{stroke:var(--accent);fill:rgba(91,107,140,.14)}
-#ov .motion_roi{stroke:var(--good);fill:rgba(79,122,82,.16)}
-#ov .motion_mask{stroke:var(--warn);fill:rgba(165,81,74,.16)}
-#ov .exclude{stroke:var(--excl);fill:rgba(154,106,18,.16);stroke-dasharray:calc(6px / var(--z)) calc(4px / var(--z))}
-#ov .exclude.ignore{stroke-dasharray:none;fill:rgba(154,106,18,.3)}
-#ov .alert{stroke:var(--alert);fill:rgba(156,61,122,.16)}
+#ov .z{stroke-width:calc(var(--zw) / var(--z));vector-effect:non-scaling-stroke}  /* the zone's edge is the line's centre */
+#ov .roi{stroke:var(--c-roi);fill:var(--c-roi);fill-opacity:var(--zfill)}
+#ov .motion_roi{stroke:var(--c-motion_roi);fill:var(--c-motion_roi);fill-opacity:var(--zfill)}
+#ov .motion_mask{stroke:var(--c-motion_mask);fill:var(--c-motion_mask);fill-opacity:var(--zfill)}
+#ov .exclude{stroke:var(--c-exclude);fill:var(--c-exclude);fill-opacity:var(--zfill);stroke-dasharray:calc(6px / var(--z)) calc(4px / var(--z))}
+#ov .exclude.ignore{stroke-dasharray:none;fill-opacity:calc(var(--zfill) * 2)}
+#ov .alert{stroke:var(--c-alert);fill:var(--c-alert);fill-opacity:var(--zfill)}
 #ov .draft{fill:none;stroke:var(--ink);stroke-dasharray:calc(4px / var(--z)) calc(3px / var(--z))}
 .tags,.handles{position:absolute;inset:0;pointer-events:none}
-.tag{position:absolute;font-family:var(--mono);font-size:.6rem;padding:0 .25rem;color:#fff;background:var(--accent);
+.tag{position:absolute;font-family:var(--mono);font-size:.6rem;padding:0 .25rem;color:#fff;background:var(--c-roi);
   transform-origin:0 0;white-space:nowrap}
 .list li.outside{color:var(--warn)}
-.tag.motion_roi{background:var(--good)} .tag.motion_mask{background:var(--warn)} .tag.exclude{background:var(--excl)} .tag.alert{background:var(--alert)}
+.tag.motion_roi{background:var(--c-motion_roi)} .tag.motion_mask{background:var(--c-motion_mask)} .tag.exclude{background:var(--c-exclude)} .tag.alert{background:var(--c-alert)}
+.looks{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;font-family:var(--mono);font-size:.7rem;color:var(--muted);margin:.4rem 0 0}
+.looks label{display:inline-flex;gap:.25rem;align-items:center;cursor:pointer}
+.looks input[type=color]{width:1.6rem;height:1.2rem;padding:0;border:1px solid var(--line);border-radius:4px;background:none;cursor:pointer}
+.looks select,.looks button{font-size:.68rem;padding:.1rem .35rem}
+/* switching camera: hide the last camera's picture until this one's is in */
+.stage.loading .pz img{visibility:hidden}
+.stage.loading::after{content:'loading ' attr(data-cam) '\2026';position:absolute;inset:0;display:grid;place-items:center;
+  font-family:var(--mono);font-size:.74rem;color:var(--muted);pointer-events:none}
 .hd{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:var(--frame);
   border:2px solid var(--ink);pointer-events:auto;cursor:move;transform-origin:50% 50%}
 .hd.first{background:var(--ink)}
@@ -102,6 +113,17 @@ button:disabled{opacity:.5;cursor:default}
     <label class="shape" data-s="poly"><input type="radio" name="shape" value="poly">&#11040; polygon</label>
   </div>
   <button id="snap">reload snapshot</button>
+</div>
+<div class="looks" id="looks" title="how zones are drawn on this page only (kept in this browser): pick colours that stand out against your camera's picture">
+  <span>colours:</span>
+  <label><input type="color" data-k="motion_roi">motion ROI</label>
+  <label><input type="color" data-k="motion_mask">motion mask</label>
+  <label><input type="color" data-k="roi">analysis ROI</label>
+  <label><input type="color" data-k="exclude">exclude</label>
+  <label><input type="color" data-k="alert">alert area</label>
+  <label>lines <select id="zw"><option value="2px">thin</option><option value="4px">thick</option><option value="6px">thicker</option></select></label>
+  <label>fill <select id="zfill"><option value="0">none</option><option value=".16">light</option><option value=".32">strong</option></select></label>
+  <button id="looksreset">reset</button>
 </div>
 <div class="hint" id="hint"></div>
 <div class="cols">
@@ -333,16 +355,35 @@ function loadCam(n){name=n;const c=all[n];
     motion_mask:(c.motion_mask||[]).map(copy),
     exclude:(c.exclude||[]).map(z=>({shape:z.poly?{poly:z.poly.map(p=>p.slice())}:z.rect.slice(),mode:z.mode,min_size:z.min_size||0,max_size:z.max_size||0})),
     alert:(c.alert||[]).map(a=>({shape:a.poly?{poly:a.poly.map(p=>p.slice())}:a.rect.slice(),name:a.name,min_size:a.min_size||0,skip:(a.skip||[]).slice()}))};
-  draft=null;drag=null;$('#shot').src=snapURL();zs=1;tx=0;ty=0;render();status('');}
+  draft=null;drag=null;newShot();zs=1;tx=0;ty=0;render();status('');}
+// A new snapshot: the old one (maybe another camera's) is hidden until this one is in, or fails.
+function newShot(){const st=$('#stage'); st.dataset.cam=name; st.classList.remove('noshot'); st.classList.add('loading');
+  $('#shot').src=snapURL();}
 function payload(){return {roi:zones.roi,motion_roi:zones.motion_roi,motion_mask:zones.motion_mask,
   exclude:zones.exclude.map(z=>Object.assign(isPoly(z.shape)?{poly:z.shape.poly,mode:z.mode}:{rect:z.shape,mode:z.mode},
     z.min_size?{min_size:z.min_size}:{},z.max_size?{max_size:z.max_size}:{})),
   alert:zones.alert.map(a=>Object.assign(isPoly(a.shape)?{poly:a.shape.poly}:{rect:a.shape},
     {name:a.name,skip:a.skip},a.min_size?{min_size:a.min_size}:{}))};}
-$('#shot').onerror=()=>$('#stage').classList.add('noshot');
-$('#shot').onload=()=>$('#stage').classList.remove('noshot');
+$('#shot').onerror=()=>{$('#stage').classList.remove('loading');$('#stage').classList.add('noshot');};
+$('#shot').onload=()=>$('#stage').classList.remove('noshot','loading');
 $('#camera').onchange=()=>loadCam($('#camera').value);
-$('#snap').onclick=()=>{$('#shot').src=snapURL();};
+$('#snap').onclick=newShot;
+// Zone colours, line width and fill: this page's look only, kept in this browser (localStorage zoneStyle).
+const LOOK_KEYS=['motion_roi','motion_mask','roi','exclude','alert'];
+function loadLooks(){let st={}; try{st=JSON.parse(localStorage.getItem('zoneStyle')||'{}');}catch(e){}
+  const root=document.documentElement.style;
+  LOOK_KEYS.forEach(k=>{if(st[k])root.setProperty('--c-'+k,st[k]); else root.removeProperty('--c-'+k);});
+  ['zw','zfill'].forEach(k=>{if(st[k]!=null)root.setProperty('--'+k,st[k]); else root.removeProperty('--'+k);});
+  const cs=getComputedStyle(document.documentElement);
+  document.querySelectorAll('#looks input[type=color]').forEach(i=>i.value=toHex(cs.getPropertyValue('--c-'+i.dataset.k)));
+  $('#zw').value=cs.getPropertyValue('--zw').trim(); $('#zfill').value=cs.getPropertyValue('--zfill').trim();}
+function toHex(c){const x=document.createElement('canvas').getContext('2d'); x.fillStyle='#000'; x.fillStyle=c.trim(); return x.fillStyle;}
+function saveLook(k,v){let st={}; try{st=JSON.parse(localStorage.getItem('zoneStyle')||'{}');}catch(e){}
+  st[k]=v; try{localStorage.setItem('zoneStyle',JSON.stringify(st));}catch(e){} loadLooks();}
+document.querySelectorAll('#looks input[type=color]').forEach(i=>i.oninput=()=>saveLook(i.dataset.k,i.value));
+$('#zw').onchange=()=>saveLook('zw',$('#zw').value); $('#zfill').onchange=()=>saveLook('zfill',$('#zfill').value);
+$('#looksreset').onclick=()=>{try{localStorage.removeItem('zoneStyle');}catch(e){} loadLooks();};
+loadLooks();
 $('#revert').onclick=()=>loadCam(name);
 $('#apply').onclick=async()=>{if(!editable){status('editing is disabled','err');return;}
   if(draft){status('finish the polygon first (Enter) or cancel it (Esc)','err');return;}

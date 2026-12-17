@@ -411,6 +411,12 @@ The editor lists the zones in the order they apply (motion ROI and mask, then th
 then exclude and alert), and warns when a motion ROI reaches outside the analysis ROI: motion
 there would wake the detector for a part of the frame it never looks at.
 
+To make zones stand out against a camera's picture, the **colours** row under the tools sets each
+zone kind's colour, the line width (thin, thick, thicker) and the fill (none, light, strong). These
+are kept in your browser and change only how the editor draws zones, not the zones themselves.
+**reset** goes back to the defaults. When you switch cameras, the last camera's picture is hidden
+until the new snapshot is in.
+
 **Changing the analysis ROI.** A visit's boxes are stored as fractions of the analysis ROI in
 effect when it was analysed, and each visit records that ROI (`visits.roi`). So after the ROI
 changes, older visits still show their boxes where they were (viewer, labels map, tag model).
