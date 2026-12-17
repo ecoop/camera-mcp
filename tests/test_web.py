@@ -114,6 +114,25 @@ def test_species_endpoint_honors_menu_species(tmp_path):
     assert c.get("/api/species").json()["species"] == ["cat", "owls", "person"]  # exactly these, in order
 
 
+def test_quick_species_are_one_click_on_every_camera(tmp_path):
+    import sqlite3
+    from camera_mcp.history.base import _named_as
+    from camera_mcp.web import build_app
+    _seed_visits(tmp_path)
+    p = tmp_path / "quick.yaml"
+    p.write_text("site:\n  quick_species: [owl, Raccoon]\n"
+                 "cameras:\n  - {name: backyard, source: b.mp4}\n  - {name: alley, source: a.mp4}\n")
+    cams = load_cameras(str(p), require_login=False)
+    c = starlette_testclient.TestClient(build_app(cams, tmp_path, load_site(str(p))))
+    d = c.get("/api/labels/species?camera=alley").json()
+    assert d["quick"] == ["owl", "Raccoon"]  # nothing tagged here yet: just the pinned names
+    assert "owl" in d["species"]  # and in the picker
+    with sqlite3.connect(tmp_path / "monitor.db") as db:
+        db.row_factory = sqlite3.Row
+        assert _named_as(db, "owl")[0] == "owls" and _named_as(db, "hawk")[0] == "hawks"  # one is its group
+        assert _named_as(db, "Owls")[0] == "owls"
+
+
 def test_derived_species_resolve_as_valid_taxa(tmp_path):
     from camera_mcp.history import History
     from camera_mcp.taxa import expand_taxon

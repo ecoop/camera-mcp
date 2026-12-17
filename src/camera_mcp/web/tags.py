@@ -251,16 +251,20 @@ def routes(ctx: Context) -> list[Route]:
         """Suggestions for the tag species picker: names used in tags so far (most used first), then
         the groups seen on this site (rat, raccoon, songbirds, ...). Any other name can be typed.
         With ?camera=, also `quick`: the QUICK names most often tagged on that camera (used at least
-        twice), the viewer's one-click buttons; the site's most used where the camera has none yet."""
+        twice), the viewer's one-click buttons; the site's most used where the camera has none yet.
+        The site's `quick_species` follow them on every camera, and are in the picker too."""
         used = ctx.query(history.tagged_species)
         used = [] if isinstance(used, Response) else used
-        seen = [t for t in history.observed_taxa() if t not in used]
-        out = {"species": used + seen}
+        pinned = list(ctx.site.quick_species) if ctx.site else []
+        seen = [t for t in [*history.observed_taxa(), *pinned] if t not in used]
+        out = {"species": list(dict.fromkeys(used + seen))}
         cam = request.query_params.get("camera")
         if cam:
             here = ctx.query(history.tagged_species, camera=cam, min_count=2)
             here = [] if isinstance(here, Response) else here
-            out["quick"] = (here or used)[:QUICK]
+            learned = (here or used)[:QUICK]
+            low = {n.lower() for n in learned}
+            out["quick"] = learned + [n for n in pinned if n.lower() not in low]
         return JSONResponse(out)
 
     async def api_visit_hidden_set(request: Request):
