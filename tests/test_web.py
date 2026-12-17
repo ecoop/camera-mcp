@@ -651,6 +651,17 @@ def test_zones_page_lists_zones_in_the_order_they_apply(client):
     assert "outsideRoi" in page  # warns when a motion ROI reaches past the analysis ROI
 
 
+def test_zones_page_hides_the_last_cameras_picture_and_lets_you_pick_colours(client):
+    page = client.get("/zones").text
+    # switching camera: the previous camera's snapshot is hidden until the new one loads (or fails)
+    assert "function newShot()" in page and ".stage.loading .pz img{visibility:hidden}" in page
+    assert "$('#shot').onload=()=>$('#stage').classList.remove('noshot','loading');" in page
+    # each zone kind's colour, line width and fill are yours to pick, kept in this browser only
+    for kind in ("motion_roi", "motion_mask", "roi", "exclude", "alert"):
+        assert f'<input type="color" data-k="{kind}">' in page and f"stroke:var(--c-{kind})" in page
+    assert 'id="zw"' in page and 'id="zfill"' in page and "localStorage.setItem('zoneStyle'" in page
+
+
 def test_zone_modes_saved_under_the_earlier_names_come_back_renamed(client, no_reload):
     old = {"roi": None, "motion_roi": None, "motion_mask": [],
            "exclude": [{"rect": [0.1, 0.1, 0.1, 0.1], "mode": "all"}, {"rect": [0.3, 0.3, 0.1, 0.1], "mode": "unnamed"}]}
@@ -747,7 +758,7 @@ def test_zone_outlines_stay_thin_at_any_zoom(client):
     """The zoom scales the whole drawing layer, so outline width (and dashes) divide by the zoom
     level the editor sets on it: 2px on screen whether at 100% or 750%."""
     page = client.get("/zones").text
-    assert "stroke-width:calc(2px / var(--z))" in page
+    assert "stroke-width:calc(var(--zw) / var(--z))" in page
     assert "$('#ov').style.setProperty('--z',zs)" in page
 
 
