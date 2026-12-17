@@ -83,6 +83,11 @@ def build_brief(history: History, since: str = "14h") -> str:
         lines.append(f"\U0001f985 Swoops to look at: {len(swoops)} on {', '.join(where)} — {_times(swoops)}"
                      " (species menu: swoop)")
 
+    # The tag model's nightly retrain (tagmodel.nightly): what last night decided, or that it didn't run.
+    from camera_mcp.tagmodel import nightly_line, nightly_runs
+    if line := nightly_line(nightly_runs(history.db_path.parent, days=2)):
+        lines.append(line)
+
     # Overall counts by group.
     rows = [r for r in summary["rows"] if r["key"] not in ("person",)]
     if rows:

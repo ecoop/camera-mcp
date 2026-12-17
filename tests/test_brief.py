@@ -139,3 +139,17 @@ def test_brief_points_at_swoops_but_does_not_count_them_as_visits(tmp_path):
     brief = build_brief(history, since="14h")
     assert "Swoops to look at: 1 on backyard" in brief and "species menu: swoop" in brief
     assert "swoop 1" not in brief and "Total: 2 visits" in brief  # hidden: not in the tally
+
+
+def test_brief_says_what_the_nightly_retrain_did(tmp_path):
+    import json
+    history = _history(tmp_path, with_critters=False)
+    assert "Tag model" not in build_brief(history, since="14h")  # no model, no nightly: nothing to say
+    d = tmp_path / "data" / "tagmodel"
+    d.mkdir()
+    at = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 3600))
+    at = at[:-2] + ":" + at[-2:]
+    (d / "nightly.jsonl").write_text(json.dumps({"at": at, "in_use": "20261216-0330", "candidate": "20261217-0330",
+                                                 "test_boxes": 1753, "kept": "20261217-0330",
+                                                 "why": "at least as good"}) + "\n")
+    assert "\U0001f9e0 Tag model: switched to Dec 17 (as good or better; 1,753 test boxes)" in build_brief(history, since="14h")

@@ -291,7 +291,18 @@ def routes(ctx: Context) -> list[Route]:
             store.close()
         return JSONResponse({"ok": True, "suppressed": reason})
 
+    def api_tagmodel_nightly(request: Request):
+        """The nightly retrains of the last ?days= (default 30): each night's candidate, its scores and
+        the in-use model's on the same test week, which was kept and why (tagmodel.nightly_runs)."""
+        from camera_mcp.tagmodel import nightly_runs
+        try:
+            days = max(1, min(365, int(request.query_params.get("days", 30))))
+        except ValueError:
+            return JSONResponse({"error": "days must be a whole number"}, status_code=400)
+        return JSONResponse(nightly_runs(ctx.data_dir, days))
+
     return [
+        Route("/api/tagmodel/nightly", api_tagmodel_nightly),
         Route("/api/visit/{vid:int}/label", api_visit_label_get, methods=["GET"]),
         Route("/api/visit/{vid:int}/label", api_visit_label_set, methods=["POST"]),
         Route("/api/visit/{vid:int}/hidden", api_visit_hidden_set, methods=["POST"]),

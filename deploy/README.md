@@ -141,5 +141,6 @@ week, then refreshes the viewer's suggestions:
 deploy/install-tagmodel.sh                      # CAMERA_MCP_TAGMODEL_TIME=HH:MM to move it
 ```
 
-Logs go to `data/tagmodel.log`, each night's decision to `data/tagmodel/nightly.jsonl`;
+Logs go to `data/tagmodel.log`, each night's decision to `data/tagmodel/nightly.jsonl` (shown on
+the dashboard's Analytics page and in the morning brief, which warn if a night is missed);
 `deploy/install-tagmodel.sh --uninstall` removes it.

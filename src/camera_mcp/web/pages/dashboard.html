@@ -129,6 +129,11 @@ dialog .vmeta a{color:var(--accent);cursor:pointer}
 .saved.flash{animation:savedflash 1.6s ease-out}
 @keyframes savedflash{0%{background:rgba(79,122,82,.28)}100%{background:none}}
 #suggok.done{color:var(--good);border-color:var(--good)}
+.tmn{padding:.7rem .9rem;font-family:var(--mono);font-size:.74rem;color:var(--muted)}
+.tmn .tmhead b{color:var(--ink)} .tmn b.warn,.tmn td.warn{color:var(--warn)} .tmn td.good{color:var(--good)}
+.tmtab{border-collapse:collapse;margin-top:.6rem;width:100%}
+.tmtab th{text-align:left;font-weight:500;color:var(--muted);border-bottom:1px solid var(--line);padding:.25rem .6rem .25rem 0;vertical-align:bottom}
+.tmtab td{padding:.2rem .6rem .2rem 0;color:var(--ink);white-space:nowrap} .tmtab .vs{color:var(--muted);font-size:.66rem}
 .logged{font-family:var(--mono);font-size:.72rem;color:var(--muted);margin-right:.2rem}
 .logged b{color:var(--ink);font-weight:600}
 .lblbtn:disabled{opacity:.5;cursor:default}
@@ -325,6 +330,8 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
   <div class="chart" id="hmap"></div>
   <div class="sect">Visits over time</div>
   <div class="chart vtl" id="vtl"></div>
+  <div class="sect" title="camera-tagmodel nightly: each night a new model is trained on your tags and tested, with the one in use, on the past week's tagged boxes; it replaces it only if it's no worse">Tag model &middot; nightly retrain</div>
+  <div class="chart tmn" id="tmn"></div>
 </section>
 <div class="vtip" id="vtip"></div>
 <dialog id="livebig"><button class="clipx" id="livebigclose" aria-label="close">&times;</button>
@@ -1136,9 +1143,36 @@ function loadFeatured(){const k=$('#featsel').value;
 try{const f=localStorage.getItem('feat'); if(f)$('#featsel').value=f;}catch(e){}
 $('#featsel').onchange=()=>{try{localStorage.setItem('feat',$('#featsel').value);}catch(e){} loadFeatured();};
 
+// The tag model's nightly retrains (/api/tagmodel/nightly): the last run's decision up top, louder
+// when it's missing, then a row a night, newest first: candidate vs in use on real-vs-false and on
+// naming the animal (the better of each in bold), and how many untagged visits it scored.
+const MDAY=s=>{const m=/^(\d{4})(\d\d)(\d\d)-/.exec(s||''); return m?new Date(+m[1],+m[2]-1,+m[3]).toLocaleDateString([], {month:'short',day:'numeric'}):(s||'none');};
+const PCT=v=>v==null?'–':(v*100).toFixed(1)+'%';
+const WHY=w=>(w||'').replace(/\breal\b/,'telling real from false').replace(/\bgroup\b/,'naming the animal');
+async function loadNightly(){const el=$('#tmn'); try{
+  const d=await (await fetch('/api/tagmodel/nightly?days=30')).json(), runs=(d.runs||[]).slice().reverse(), last=d.last;
+  let head;
+  if(!last)head=d.stale?'<b class="warn">never run</b>: install it with deploy/install-tagmodel.sh':'no tag model yet';
+  else{const when=new Date(last.at).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+    head=(d.stale?'<b class="warn">no run since '+esc(when)+'</b> (see data/tagmodel.log) · ':'last run '+esc(when)+' · ')
+      +'in use: <b>'+esc(MDAY(d.in_use))+'</b>'
+      +(last.candidate?(last.kept===last.candidate?' · switched to last night\'s':' · kept, last night\'s was '+esc(WHY(last.why))):' · '+esc(last.why||''))
+      +(last.suggested!=null?' · scored '+last.suggested.toLocaleString()+' untagged visits':'');}
+  const b=(x,y)=>x!=null&&y!=null&&x>y?'<b>'+PCT(x)+'</b>':PCT(x);
+  const rows=runs.map(r=>{const c=r.candidate_scores||{}, u=r.in_use_scores||{}, sw=r.candidate&&r.kept===r.candidate;
+    return '<tr><td>'+esc(new Date(r.at).toLocaleDateString([], {month:'short',day:'numeric'}))+'</td>'
+      +'<td class="'+(sw?'good':r.candidate?'warn':'')+'">'+(sw?'switched':r.candidate?'kept '+esc(MDAY(r.kept)):'no new model')+'</td>'
+      +'<td>'+b(c.real,u.real)+' <span class="vs">vs</span> '+b(u.real,c.real)+'</td>'
+      +'<td>'+b(c.group,u.group)+' <span class="vs">vs</span> '+b(u.group,c.group)+'</td>'
+      +'<td>'+(r.test_boxes!=null?r.test_boxes.toLocaleString():'–')+'</td><td>'+(r.suggested!=null?r.suggested.toLocaleString():'–')+'</td></tr>';}).join('');
+  el.innerHTML='<div class="tmhead">'+head+'</div>'+(rows?'<table class="tmtab"><thead><tr><th>night</th><th>decision</th>'
+    +'<th title="balanced accuracy at real vs false on the test week: last night\'s model vs the one in use">real vs false<br><span class="vs">new vs in use</span></th>'
+    +'<th title="share of named real boxes whose group it gets right">naming the animal<br><span class="vs">new vs in use</span></th>'
+    +'<th title="tagged boxes from the past week it was tested on">test boxes</th><th title="untagged visits it scored, for suggestions">scored</th></tr></thead><tbody>'+rows+'</tbody></table>':'');
+}catch(e){el.innerHTML='<div class="empty" style="padding:1rem">tag model unavailable</div>';}}
 // ---- two views (feeds / analytics), bookmarkable at / and /analytics ----
 let VIEW='feeds';
-function renderView(){if(VIEW==='analytics'){loadStats();loadTimeline();loadHeatmap();}else if(VIEW==='map'){loadMap();}else{loadVisits();loadFeatured();liveDue();} liveSync();}
+function renderView(){if(VIEW==='analytics'){loadStats();loadTimeline();loadHeatmap();loadNightly();}else if(VIEW==='map'){loadMap();}else{loadVisits();loadFeatured();liveDue();} liveSync();}
 const viewOf=path=>path.indexOf('analytics')>=0?'analytics':path.indexOf('/map')>=0?'map':'feeds';
 function setView(v,push){VIEW=['analytics','map'].includes(v)?v:'feeds';
   $('#view-feeds').hidden=VIEW!=='feeds'; $('#view-analytics').hidden=VIEW!=='analytics'; $('#view-map').hidden=VIEW!=='map';

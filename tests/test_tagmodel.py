@@ -245,3 +245,51 @@ def test_the_nightly_installer_renders_its_job():
     assert "<string>nu.example.tagmodel</string>" in out and "<string>nightly</string>" in out
     assert "<key>Hour</key><integer>4</integer><key>Minute</key><integer>5</integer>" in out
     assert "@@" not in out
+
+
+def _nightly(tmp_path, recs, current="20261216-0330"):
+    d = tmp_path / "tagmodel"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "nightly.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs) + "half a line\n")
+    if current:
+        (d / "current").write_text(current + "\n")
+    return tmp_path
+
+
+NIGHTS = [
+    {"at": "2026-12-16T03:30:05-08:00", "in_use": "20261215-0330", "candidate": "20261216-0330", "test_boxes": 1545,
+     "candidate_scores": {"real": 0.92, "group": 0.93}, "in_use_scores": {"real": 0.93, "group": 0.91},
+     "kept": "20261216-0330", "why": "at least as good", "suggested": 1654},
+    {"at": "2026-12-17T03:30:04-08:00", "in_use": "20261216-0330", "candidate": "20261217-0330", "test_boxes": 1753,
+     "candidate_scores": {"real": 0.92, "group": 0.91}, "in_use_scores": {"real": 0.92, "group": 0.93},
+     "kept": "20261216-0330", "why": "worse at group", "suggested": 2069},
+]
+
+
+def test_nightly_runs_say_what_was_kept_and_when_it_stopped():
+    from datetime import datetime
+    from camera_mcp.tagmodel import nightly_line, nightly_runs
+    import tempfile
+    from pathlib import Path
+    d = _nightly(Path(tempfile.mkdtemp()), NIGHTS)
+    morning = datetime.fromisoformat("2026-12-17T07:00:00-08:00")
+    info = nightly_runs(d, now=morning)
+    assert [r["kept"] for r in info["runs"]] == ["20261216-0330"] * 2 and info["in_use"] == "20261216-0330"
+    assert info["hours_since"] == 3.5 and not info["stale"]  # the line that didn't parse is skipped
+    assert nightly_line(info) == ("\U0001f9e0 Tag model: kept Dec 16 (last night's was worse at naming the animal;"
+                                  " 1,753 test boxes)")
+    assert nightly_runs(d, days=1, now=morning)["runs"] == [NIGHTS[1]]
+    assert nightly_line({**info, "last": NIGHTS[0]}) == ("\U0001f9e0 Tag model: switched to Dec 16"
+                                                         " (as good or better; 1,545 test boxes)")
+    late = nightly_runs(d, now=datetime.fromisoformat("2026-12-18T09:00:00-08:00"))
+    assert late["stale"] and nightly_line(late) == "⚠️ Tag model: no nightly retrain since Dec 17 03:30 (see data/tagmodel.log)"
+
+
+def test_nightly_runs_before_any_retrain(tmp_path):
+    from camera_mcp.tagmodel import nightly_line, nightly_runs
+    info = nightly_runs(tmp_path)
+    assert info == {"runs": [], "in_use": None, "last": None, "hours_since": None, "stale": False}
+    assert nightly_line(info) is None  # no model at all: nothing to say
+    (tmp_path / "tagmodel" / "20261212-1604").mkdir(parents=True)
+    (tmp_path / "tagmodel" / "20261212-1604" / "model.pt").write_bytes(b"")
+    assert "never run" in nightly_line(nightly_runs(tmp_path))  # trained by hand, but no nightly job
