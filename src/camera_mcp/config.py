@@ -102,6 +102,8 @@ class Site:
     alert_species: tuple[str, ...] = ()  # species/groups that trigger a real-time alert (e.g. coyote, owl)
     menu_species: tuple[str, ...] = ()  # if set, the web species filter shows only these, in this order;
     # empty (the default) derives the menu from what's actually been seen
+    quick_species: tuple[str, ...] = ()  # one-click names in the visit viewer on every camera, after the
+    # ones you tag most there: for an animal you want to name in one click before you've tagged it often
 
     def tz(self) -> tzinfo:
         return ZoneInfo(self.timezone) if self.timezone else datetime.now().astimezone().tzinfo
@@ -293,7 +295,8 @@ def load_site(path: str | Path) -> Site:
     """The `site:` section of the camera config (defaults if there is none)."""
     data = yaml.safe_load(Path(path).expanduser().read_text()) or {}
     raw = data.get("site") or {}
-    known = {"country", "admin1_region", "allowlist", "timezone", "alert_species", "menu_species"}
+    known = {"country", "admin1_region", "allowlist", "timezone", "alert_species", "menu_species",
+             "quick_species"}
     if unknown := sorted(set(raw) - known):
         raise ConfigError(f"site: unknown setting {', '.join(unknown)}")
     site = Site(
@@ -303,6 +306,7 @@ def load_site(path: str | Path) -> Site:
         timezone=str(raw.get("timezone", "")),
         alert_species=_strings(raw.get("alert_species"), "site", "alert_species"),
         menu_species=_strings(raw.get("menu_species"), "site", "menu_species"),
+        quick_species=_strings(raw.get("quick_species"), "site", "quick_species"),
     )
     try:
         site.tz()

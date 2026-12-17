@@ -87,11 +87,12 @@ def _gated(db: sqlite3.Connection) -> bool:
 
 
 def _named_as(db: sqlite3.Connection, name: str) -> tuple[str, str]:
-    """The group and taxonomy a name the owner gave stands for: a group ("rat") or a class ("bird")
-    as itself, else what the log files a visit of that name under, else just the name (no taxonomy)."""
+    """The group and taxonomy a name the owner gave stands for: a group ("rat", or "owl" for owls) or
+    a class ("bird") as itself, else what the log files a visit of that name under, else just the
+    name (no taxonomy)."""
     q = name.strip().lower()
     for group, prefixes in GROUPS:
-        if q == group:
+        if q == group or q + "s" == group:
             return group, prefixes[0]
     for cls, class_name in CLASS_NAMES.items():
         if q == class_name:

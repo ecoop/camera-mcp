@@ -20,6 +20,7 @@ site:
   # The web dashboard's species filter is built from what's actually been seen. To pin it to a
   # fixed menu instead (e.g. hide noise, or set the order), list the taxa here and only these show:
   # menu_species: [night-critters, cat, raccoon, skunk, owls, songbirds]
+  # quick_species: [owl]   # one-click names in the visit viewer on every camera, after your most tagged
 
 # Site-wide monitor defaults. Every MonitorSettings field can go here (and be overridden per
 # camera); see MonitorSettings in src/camera_mcp/config.py for the full list and defaults. Two
