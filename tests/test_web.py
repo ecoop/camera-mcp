@@ -1150,6 +1150,9 @@ def test_the_tag_buttons_are_false_real_correct(client):
     assert i < j < k and "correct&hellip;</button>" in page
     assert "more precise&hellip;</button>" not in page and 'data-v="wrong_species"' not in page
     assert 'id="loggedname"' in page and "$('#loggedname').textContent=d.logged||'';" in page
+    # a tag is never silent: the viewer says what it saved, and whether the suggestion was accepted
+    assert 'id="saved"' in page and "function showSaved(" in page and "function markAccepted(" in page
+    assert "showSaved(v,curLabel.species,'whole visit',true)" in page and "'accepted ✓'" in page
     assert "body:JSON.stringify(name?{name,via}:{verdict:v,species:v==='false'?'':species||'',via})" in page
     assert "if(selBox){await setBoxTag(null,'',sp); return;}" in page  # a box is corrected the same way
     assert "const KEYS={f:'false',r:'real',c:'name'};" in page and "document.addEventListener('keydown',e=>{if(!$('#clip').open" in page

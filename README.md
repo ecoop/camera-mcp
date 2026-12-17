@@ -530,10 +530,12 @@ monitor.
     camera-tagmodel suggest [--since 3d] [--model data/tagmodel/<stamp>]
 
 scores the untagged visits since then with the newest model and writes
-`data/tagmodel/suggestions.json`. The visit viewer then shows "suggests **cat** 92% (log: bird)"
-with an **accept** button, which records the tag that suggestion implies: real if the log said the
-same, real and named if the log only said animal or bird, wrong species and named otherwise. It
-moves on like any tag. The **most useful** queue for **next ›** (or the link above the visits grid) walks the
+`data/tagmodel/suggestions.json`. The visit viewer then shows "suggests **cat** 92% (logged as bird)"
+with an **accept** button, which records the tag that suggestion implies for the whole visit: real
+if the log said the same, real and named if the log only said animal or bird, wrong species and
+named otherwise. It moves on like any tag. Every tag says what it saved beside the buttons ("saved ✓
+whole visit: real (opossum)", or "box 2: …" for a box), and a visit you open again says "your
+tag: …"; once accepted, the button reads **accepted ✓**. The **most useful** queue for **next ›** (or the link above the visits grid) walks the
 untagged visits the model would learn most from: first those where it contradicts the log's name,
 then those it's least sure of.
 

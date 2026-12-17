@@ -125,6 +125,10 @@ dialog .vmeta a{color:var(--accent);cursor:pointer}
 .lblbtn.on[data-v=false],.lblbtn.on.wrong{color:var(--warn);border-color:var(--warn)}
 .lblbtn.on[data-v=name]:not(.wrong){color:var(--good);border-color:var(--good)}
 .lblbtn:focus-visible,.nextbtn:focus-visible,.tgt:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.saved{font-family:var(--mono);font-size:.72rem;color:var(--good);white-space:nowrap}
+.saved.flash{animation:savedflash 1.6s ease-out}
+@keyframes savedflash{0%{background:rgba(79,122,82,.28)}100%{background:none}}
+#suggok.done{color:var(--good);border-color:var(--good)}
 .logged{font-family:var(--mono);font-size:.72rem;color:var(--muted);margin-right:.2rem}
 .logged b{color:var(--ink);font-weight:600}
 .lblbtn:disabled{opacity:.5;cursor:default}
@@ -347,14 +351,15 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
     <button class="boxbtn" id="boxclear" hidden title="remove this box's own tag (it takes the visit's again, where that holds)">clear</button></div>
   <span class="vact">
     <span class="lblset" id="lblset" title="was this detection correct? (the whole visit, or the box picked above)&#10;keys: f false · r real · c correct… · a accept · n or → next · b or ← back · m a note · 1–9 a box · 0 the whole visit">
-      <span class="logged" id="logged" hidden title="what the log calls it: real means this is right, and correct… is judged against it">log: <b id="loggedname"></b></span>
+      <span class="logged" id="logged" hidden title="what the monitor logged it as: real means this is right, and correct… is judged against it">logged as <b id="loggedname"></b></span>
       <button class="lblbtn" data-v="false" data-k="f" title="nothing there, or not an animal (f)">&times; false</button>
       <button class="lblbtn" data-v="real" data-k="r" title="the log&rsquo;s name is right (r)">&check; real</button>
       <button class="lblbtn" data-v="name" data-k="c" title="correct the log: say what it really was (c). More precise (animal &rarr; cat, songbirds &rarr; house finch) or wrong species (person &rarr; cat) follows from the name; Enter saves and moves on">&#9998; correct&hellip;</button></span>
     <span class="quick" id="quick" hidden title="one click names it (the box picked, or the visit) and moves on: what you tag most on this camera&#10;keys: shift+1, shift+2, ... in this order"></span>
     <input class="spin" id="vsp" list="spplist" hidden placeholder="what was it? (Enter)" title="what it really was; Enter saves and moves on, Esc cancels">
     <span class="sugg" id="sugg" hidden title="the tag model's guess, from your earlier tags (camera-tagmodel)">suggests <b id="suggwhat"></b>
-      <span id="suggp"></span> <button class="lblbtn" id="suggok" title="tag it as suggested and move on">accept</button></span>
+      <span id="suggp"></span> <button class="lblbtn" id="suggok" title="tag the whole visit as suggested and move on (a)">accept</button></span>
+    <span class="saved" id="saved" aria-live="polite"></span>
     <span class="nextq" title="where a tag (or next) moves on to">
       <select id="qsel" aria-label="next from">
         <option value="grid">unlabelled in the grid</option>
@@ -640,6 +645,16 @@ let labelEditable=true, curLabel=null, naming=false;
 // A tag is false, real (the log's name is right) or a correction: what it really was, the verdict
 // (real, named: more precise; or wrong species) following from the name on the server (taxa.judge_name).
 const corrected=(v,sp)=>v==='wrong_species'||(v==='real'&&!!sp);
+// Says what's saved, so a tag is never silent: "saved ✓ whole visit: real" just after, "your tag: …" on opening.
+function tagText(v,sp){return v==='false'?'false':v==='wrong_species'?'wrong species → '+sp:v==='real'&&sp?'more precise → '+sp
+  :v==='real'?'real'+($('#loggedname').textContent?' ('+$('#loggedname').textContent+')':''):v;}
+function showSaved(v,sp,target,fresh){const el=$('#saved'); el.classList.remove('flash');
+  if(!v){el.textContent='';return;}
+  el.textContent=(fresh?'saved ✓ ':'your tag: ')+(target?target+': ':'')+tagText(v,sp);
+  if(fresh){void el.offsetWidth; el.classList.add('flash');}}
+function markAccepted(){const b=$('#suggok'), a=SUGG&&SUGG.accept, done=!!(a&&curLabel&&curLabel.verdict===a.verdict
+    &&(curLabel.species||'')===(a.species||''));
+  b.classList.toggle('done',done); b.textContent=done?'accepted ✓':'accept';}
 function markLabel(v,species){const c=corrected(v,species);
   $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.classList.toggle('on',
     c?b.dataset.v==='name':b.dataset.v===v));
@@ -647,11 +662,12 @@ function markLabel(v,species){const c=corrected(v,species);
   corr.title=c?(v==='wrong_species'?'corrected: wrong species':'corrected: more precise')+' — c to change':corr.title;
   $('#quick').querySelectorAll('.lblbtn').forEach(b=>{b.classList.toggle('on',c&&b.dataset.sp===species); b.disabled=!labelEditable;});
   const sp=$('#vsp'); sp.hidden=!(c||naming); sp.disabled=!labelEditable; if(species!==undefined)sp.value=species||'';}
-async function loadLabel(id){curLabel=null; markLabel(null,''); $('#logged').hidden=true;
+async function loadLabel(id){curLabel=null; markLabel(null,''); $('#logged').hidden=true; showSaved(null);
   $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.disabled=true);
   try{const d=await (await fetch('/api/visit/'+id+'/label')).json(); if(String(id)!==String(curVisit))return;
     labelEditable=d.editable; curLabel=d.label; markLabel(d.label&&d.label.verdict,d.label&&d.label.species);
     $('#loggedname').textContent=d.logged||''; $('#logged').hidden=!d.logged;
+    if(d.label)showSaved(d.label.verdict,d.label.species,'',false); markAccepted();
     $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.disabled=!d.editable); showFav();
   }catch(e){}}
 // Quick picks: the names tagged most on the visit's camera, one click each (shift+1.. by key), the same
@@ -682,7 +698,9 @@ $('#vsp').addEventListener('change',()=>{if(cancelName){cancelName=false; return
 $('#vsp').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault(); nameIt($('#vsp').value.trim());}
   else if(e.key==='Escape'){e.preventDefault(); e.stopPropagation(); cancelName=true; $('#vsp').blur(); cancelName=false; stopNaming();}});
 // The tag after it's set: mark it, restyle the tile and map dot, move on (on the map only through the map).
-function tagged(){const t=tileOf(curVisit), v=curLabel.verdict; markLabel(v,curLabel.species); mapRetag(String(curVisit),v);
+function tagged(){const t=tileOf(curVisit), v=curLabel.verdict;
+  if(selBox){selBox=null; drawBoxes();}  // a visit tag: show the whole visit picked, so its buttons light up
+  markLabel(v,curLabel.species); showSaved(v,curLabel.species,'whole visit',true); markAccepted(); mapRetag(String(curVisit),v);
   if(t)t.dataset.verdict=v; if(t&&(VIEW!=='map'||mapQ()))setTimeout(advance,350);}
 async function setLabel(v,via=VIA){if(!labelEditable||!curVisit)return; naming=false;
   try{if(await postLabel(v,v==='real'?'':$('#vsp').value.trim(),via))tagged();}catch(e){}}
@@ -901,8 +919,10 @@ async function setBoxTag(v,species,name=''){if(!labelEditable||!selBox||!curVisi
   try{const r=await fetch('/api/visit/'+curVisit+'/box-label',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(name?{ts:selBox.ts,box:selBox.i,name,via:VIA}
         :{ts:selBox.ts,box:selBox.i,verdict:v,species:v&&v!=='false'?species||'':'',via:VIA})});
-    if(!r.ok)return; const d=await r.json(), set=!!(v||name);
+    if(!r.ok)return; const d=await r.json(), set=!!(v||name), which='box '+(selBox.i+1);
     if(name)SPP=false; curLabel=d.label||curLabel; boxData=null; await loadBoxData();
+    const bt=d.box||null;  // what the box now says, when the server returns it
+    if(set)showSaved(bt?bt.verdict:(name?'real':v),bt?bt.species:(name||species),which,true); else showSaved(null);
     if(d.complete){const t=tileOf(curVisit); if(t)t.dataset.verdict=d.label.verdict;
       mapRetag(String(curVisit),d.label.verdict);
       if(set&&(VIEW!=='map'||mapQ())&&t)setTimeout(advance,350);}
@@ -927,8 +947,8 @@ async function loadSuggestion(id){SUGG=null; $('#sugg').hidden=true;
   try{const d=await (await fetch('/api/visit/'+id+'/suggestion')).json();
     if(String(id)!==String(curVisit)||!d.suggestion)return; SUGG=d; const s=d.suggestion;
     $('#suggwhat').textContent=s.group;
-    $('#suggp').textContent=Math.round(s.p*100)+'%'+(s.logged!==s.group?' (log: '+s.logged+')':'');
-    $('#sugg').hidden=false;}catch(e){}}
+    $('#suggp').textContent=Math.round(s.p*100)+'%'+(s.logged!==s.group?' (logged as '+s.logged+')':'');
+    $('#sugg').hidden=false; markAccepted();}catch(e){}}
 $('#suggok').onclick=async()=>{if(!SUGG||!SUGG.accept||!labelEditable||!curVisit)return; naming=false;
   try{if(await postLabel(SUGG.accept.verdict,SUGG.accept.species||'','accept'))tagged();}catch(e){}};
 async function refreshUseful(){try{const cam=$('#camera').value;
