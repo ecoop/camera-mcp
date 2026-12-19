@@ -21,6 +21,8 @@ site:
   # fixed menu instead (e.g. hide noise, or set the order), list the taxa here and only these show:
   # menu_species: [night-critters, cat, raccoon, skunk, owls, songbirds]
   # quick_species: [owl]   # one-click names in the visit viewer on every camera, after your most tagged
+  # tagmodel_live: true    # the tag model's heads name boxes and hide no-animal visits in the log (#206);
+  #                        # or {group_p: 0.9, false_p: 0.9} to set how sure they must be
 
 # Site-wide monitor defaults. Every MonitorSettings field can go here (and be overridden per
 # camera); see MonitorSettings in src/camera_mcp/config.py for the full list and defaults. Two

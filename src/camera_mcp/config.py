@@ -104,6 +104,9 @@ class Site:
     # empty (the default) derives the menu from what's actually been seen
     quick_species: tuple[str, ...] = ()  # one-click names in the visit viewer on every camera, after the
     # ones you tag most there: for an animal you want to name in one click before you've tagged it often
+    tagmodel_live: bool = False  # run the tag model's heads in the monitor, so the log uses them (#206)
+    tagmodel_group_p: float = 0.9  # ...naming a box by the group head when at least this sure
+    tagmodel_false_p: float = 0.9  # ...hiding a visit when the real head is at least this sure it had no animal
 
     def tz(self) -> tzinfo:
         return ZoneInfo(self.timezone) if self.timezone else datetime.now().astimezone().tzinfo
@@ -252,6 +255,24 @@ def _strings(value, where: str, key: str) -> tuple[str, ...]:
     return tuple(items)
 
 
+def _tagmodel_live(value) -> dict:
+    """`site: tagmodel_live`: true/false, or {group_p, false_p} (on, with those thresholds)."""
+    if value is None or value is False:
+        return {}
+    if value is True:
+        return {"tagmodel_live": True}
+    if not isinstance(value, dict) or set(value) - {"group_p", "false_p"}:
+        raise ConfigError("site: tagmodel_live must be true, false, or {group_p: 0.9, false_p: 0.9}")
+    out = {"tagmodel_live": True}
+    for key in ("group_p", "false_p"):
+        if key in value:
+            p = value[key]
+            if isinstance(p, bool) or not isinstance(p, (int, float)) or not 0.5 <= p <= 1.0:
+                raise ConfigError(f"site: tagmodel_live {key} must be a number from 0.5 to 1")
+            out[f"tagmodel_{key}"] = float(p)
+    return out
+
+
 def _active(raw: dict, where: str) -> str:
     """The camera's `active:` window spec, validated now so a bad one fails at load."""
     spec = str(raw.get("active", ""))
@@ -296,7 +317,7 @@ def load_site(path: str | Path) -> Site:
     data = yaml.safe_load(Path(path).expanduser().read_text()) or {}
     raw = data.get("site") or {}
     known = {"country", "admin1_region", "allowlist", "timezone", "alert_species", "menu_species",
-             "quick_species"}
+             "quick_species", "tagmodel_live"}
     if unknown := sorted(set(raw) - known):
         raise ConfigError(f"site: unknown setting {', '.join(unknown)}")
     site = Site(
@@ -307,6 +328,7 @@ def load_site(path: str | Path) -> Site:
         alert_species=_strings(raw.get("alert_species"), "site", "alert_species"),
         menu_species=_strings(raw.get("menu_species"), "site", "menu_species"),
         quick_species=_strings(raw.get("quick_species"), "site", "quick_species"),
+        **_tagmodel_live(raw.get("tagmodel_live")),
     )
     try:
         site.tz()

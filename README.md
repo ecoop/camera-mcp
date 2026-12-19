@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-17_
+_Last updated: 2026-12-18_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -573,6 +573,21 @@ better in bold), how many tagged boxes they were tested on and how many untagged
 scored. The morning brief has one line on last night ("🧠 Tag model: kept Dec 16 (last night's
 was worse at naming the animal; 1,753 test boxes)"). Both warn when no run has been logged for 26
 hours. `/api/tagmodel/nightly?days=30` returns the same records.
+
+**Live in the monitor (#206), off by default.** With `site: tagmodel_live: true` the monitor runs the
+model in use on every box SpeciesNet classifies, so the visit log gets its answers. The features come
+from the same hook on SpeciesNet's last layer, so there's no extra model pass: the heads take well
+under a millisecond a frame. A box is named by the group head when it is at least `group_p` sure (0.9),
+the real head thinks there's an animal, and the group differs from SpeciesNet's; when they agree,
+SpeciesNet's more specific name stays. A visit is hidden (`suppressed` = `tagmodel_false`, recoverable
+like the gate's) when the real head, averaged over its boxes by detector confidence, is at least
+`false_p` sure (0.9) there was no animal; never when any box went unscored. Thresholds:
+`tagmodel_live: {group_p: 0.9, false_p: 0.9}`. Each visit records what the heads did and SpeciesNet's
+own answer (`visits.tagmodel`), and each box keeps theirs (`"tm"`) and, if renamed, SpeciesNet's label
+(`"sn"`) in `visit_frames.boxes`, so either reading can be recovered. A new model from the nightly
+retrain is picked up within a minute, without a restart. With no model, or one that won't load, the
+heads stay out of the way and SpeciesNet's answers stand (one warning in the log). The tag model's
+report compares with "what the log said", so once it's on, that column is the heads' own answer.
 
 ## Benchmark
 

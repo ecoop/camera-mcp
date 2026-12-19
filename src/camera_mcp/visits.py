@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -36,6 +37,8 @@ class Detection:
     box: Box
     label: Label
     key: str  # the visit it belongs to (see taxa.visit_key)
+    heads: Any = None  # liveheads.Head: the tag model's answer for this box, when its heads ran live
+    original: Label | None = None  # SpeciesNet's own label, when the heads renamed the box
 
 
 @dataclass

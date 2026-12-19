@@ -522,8 +522,10 @@ class CameraWorker:
         label = visit.label
         s = self.camera.settings_at(datetime.fromtimestamp(visit.start, self.tz))  # the rules when it arrived
         boxes = [d.box for _, dets in visit.log for d in dets]
+        heads = getattr(getattr(getattr(self, "analyzer", None), "detector", None), "heads", None)  # live tag model (#206)
         visit.suppressed = (in_zones(visit.key, boxes, self.camera.exclude, self.camera.roi)
-                            or judge(visit.key, boxes, GateRules.of(s)))
+                            or judge(visit.key, boxes, GateRules.of(s))
+                            or (heads.judge(visit.log) if heads is not None else None))
         log.info("%s: %s visit ended: %s (%.0f%% of votes), %.0fs, up to %d at once%s", self.camera.name,
                  visit.key, label.name, label.score * 100, visit.last_seen - visit.start, visit.max_count,
                  f"; hidden ({visit.suppressed})" if visit.suppressed else "")
@@ -1062,7 +1064,14 @@ def main(argv: list[str] | None = None) -> None:
     detector = None
     if args.detector != "none":
         if available():
-            detector = SpeciesNetDetector(load_site(args.config))
+            site = load_site(args.config)
+            heads = None
+            if site.tagmodel_live:  # the tag model's heads, live (#206)
+                from camera_mcp.liveheads import LiveHeads
+                heads = LiveHeads(args.data_dir, group_p=site.tagmodel_group_p, false_p=site.tagmodel_false_p)
+                log.info("tag model heads on: naming boxes when %.0f%% sure, hiding visits when %.0f%% sure"
+                         " there was no animal", site.tagmodel_group_p * 100, site.tagmodel_false_p * 100)
+            detector = SpeciesNetDetector(site, heads=heads)
         elif args.detector == "speciesnet":
             print("camera-monitor: SpeciesNet isn't installed: pip install 'camera-mcp[detect]'", file=sys.stderr)
             raise SystemExit(2)
