@@ -30,8 +30,11 @@
     </dict>
     <key>ThrottleInterval</key>
     <integer>30</integer>
+    <!-- Standard, not Background: launchd clamps a Background agent's CPU and I/O (as `taskpolicy -b`
+         does), which made frame decoding and MegaDetector about 4x slower (0.72 vs 0.18 s a frame on the
+         Studio) and left the analyzer thinning and dropping footage. -->
     <key>ProcessType</key>
-    <string>Background</string>
+    <string>Standard</string>
     <!-- launchd runs with a bare PATH; add Homebrew and ~/.local/bin so ffmpeg/ffprobe/uv are found. -->
     <key>EnvironmentVariables</key>
     <dict>
