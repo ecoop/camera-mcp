@@ -156,18 +156,18 @@ class Featurizer:
 
         torch.set_num_threads(threads)  # leave the monitor its share of the CPU
         self.clf = SpeciesNetClassifier(DEFAULT_MODEL, device=device)
-        # The model is a graph converted from ONNX; its final layer is the dense MatMul. A forward
-        # pre-hook sees that layer's input, the pooled 1,280 features, on every call.
-        dense = next(m for n, m in self.clf.model.named_children() if n.endswith("dense/MatMul"))
-        self._feats = None
-        dense.register_forward_pre_hook(lambda _m, args: setattr(self, "_feats", args[0].detach().cpu()))
+        from camera_mcp.liveheads import feature_hook
+
+        self._feats: list[np.ndarray] = []
+        feature_hook(self.clf, self._feats)  # the features on their way into the last layer
 
     def __call__(self, image, boxes: list[tuple[float, float, float, float]]) -> np.ndarray:
         from speciesnet.utils import BBox
 
         crops = [self.clf.preprocess(image, bboxes=[BBox(*b)]) for b in boxes]
+        self._feats.clear()
         self.clf.batch_predict([str(i) for i in range(len(crops))], crops)  # runs the model; the hook keeps the features
-        return self._feats.numpy().astype(np.float32)
+        return np.concatenate(self._feats).astype(np.float32)
 
 
 def featurize(exs: list[Example], stills: dict[int, Path], cache: Path, make_featurizer=Featurizer,

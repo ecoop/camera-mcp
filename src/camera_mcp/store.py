@@ -138,13 +138,15 @@ ADDED_COLUMNS = {
     "visits": {
         "open": "INTEGER NOT NULL DEFAULT 0",  # 1 while the animal is still there (ended_at = last seen so far)
         "still": "TEXT",  # full-res frame aligned to the detection (path); the viewer's default image
-        "suppressed": "TEXT",  # why the unnamed-visit gate hid it ('low_conf', 'stationary'); NULL: shown
+        "suppressed": "TEXT",  # why it's hidden: the gate ('low_conf', 'stationary'), the live tag model ('tagmodel_false'); NULL: shown
         "night": "INTEGER",  # 1: seen under the camera's infrared light, 0: in colour (daylight); NULL: unknown
         "roi": "TEXT",  # JSON [x, y, w, h]: the analysis crop its boxes are fractions of ([0,0,1,1]: the whole
         # frame); NULL: not recorded (visits from before this column; readers fall back to the camera's roi)
         "clip_start": "TEXT",  # when the clip's first frame was recorded (UTC ISO): its time zero. Usually just
         # before started_at, later when the clip was placed around the best moment of a long visit; NULL: not
         # recorded (visits from before this column; readers take started_at minus the camera's pre-roll)
+        "tagmodel": "TEXT",  # JSON {model, boxes, renamed, real, speciesnet: {label, taxonomy, grp}}: what the
+        # tag model's live heads did (liveheads.summary), with SpeciesNet's own answer; NULL: they didn't run
     },
     "visit_labels": {
         "species": "TEXT",  # what it actually was, if the human said: the right name for 'wrong_species',
@@ -195,6 +197,18 @@ def _species(verdict: str, species: str | None) -> str | None:
 def roi_json(roi) -> str:
     """How a visit records its analysis crop: JSON [x, y, w, h], the whole frame when roi is None."""
     return json.dumps([round(float(v), 4) for v in (roi or (0.0, 0.0, 1.0, 1.0))])
+
+
+def box_json(d) -> dict:
+    """How visit_frames.boxes records one detection: its confidence and box, plus, when the tag model's
+    heads ran live, their answer ("tm": [real, group, p]) and SpeciesNet's own label if they renamed it
+    ("sn": [name, taxonomy])."""
+    out = {"conf": round(d.box.conf, 3), "bbox": [round(v, 4) for v in (d.box.x, d.box.y, d.box.w, d.box.h)]}
+    if (h := getattr(d, "heads", None)) is not None:
+        out["tm"] = [h.real, h.group, h.p]
+    if (o := getattr(d, "original", None)) is not None:
+        out["sn"] = [o.name, o.taxonomy]
+    return out
 
 
 class Store:
@@ -332,29 +346,32 @@ class Store:
         analysis crop its boxes are fractions of (None: the whole frame), recorded with the visit so its
         boxes can be placed on the frame after the camera's roi changes. `clip_start`: when the clip's
         first frame was recorded (epoch seconds), so its boxes line up with it."""
+        from camera_mcp.liveheads import summary
+
         label = visit.label
+        heads = summary(visit.log)
         values = (visit.camera, iso(visit.start), iso(visit.last_seen), label.name, label.taxonomy, visit.key,
                   round(label.score, 3), visit.frames, visit.max_count, thumbnail, clip, still, model, suppressed,
                   None if night is None else int(bool(night)), roi_json(roi),
-                  None if clip_start is None else iso(clip_start))
+                  None if clip_start is None else iso(clip_start), json.dumps(heads) if heads else None)
         with self._lock:
             if getattr(visit, "db_id", None):
                 self._db.execute(
                     "UPDATE visits SET camera = ?, started_at = ?, ended_at = ?, label = ?, taxonomy = ?, grp = ?,"
                     " score = ?, frames = ?, max_count = ?, thumbnail = ?, clip = ?, still = ?, model = ?,"
-                    " suppressed = ?, night = ?, roi = ?, clip_start = ?, open = 0 WHERE id = ?", (*values, visit.db_id))
+                    " suppressed = ?, night = ?, roi = ?, clip_start = ?, tagmodel = ?, open = 0 WHERE id = ?",
+                    (*values, visit.db_id))
                 visit_id = visit.db_id
             else:
                 cur = self._db.execute(
                     "INSERT INTO visits (camera, started_at, ended_at, label, taxonomy, grp, score, frames,"
-                    " max_count, thumbnail, clip, still, model, suppressed, night, roi, clip_start)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+                    " max_count, thumbnail, clip, still, model, suppressed, night, roi, clip_start, tagmodel)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
                 visit_id = int(cur.lastrowid)
             rows = []
             for t, dets in visit.log:
                 best = max(dets, key=lambda d: d.box.conf)
-                boxes = [{"conf": round(d.box.conf, 3), "bbox": [round(v, 4) for v in (d.box.x, d.box.y, d.box.w, d.box.h)]}
-                         for d in dets]
+                boxes = [box_json(d) for d in dets]
                 rows.append((visit_id, iso(t), best.label.name, best.label.taxonomy, round(best.label.score, 3),
                              json.dumps(boxes)))
             self._db.executemany("INSERT INTO visit_frames VALUES (?, ?, ?, ?, ?, ?)", rows)

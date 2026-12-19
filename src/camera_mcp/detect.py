@@ -88,12 +88,16 @@ def tile_windows(rows: int = 2, cols: int = 2, overlap: float = 0.2) -> list[tup
 
 
 class SpeciesNetDetector:
-    def __init__(self, site: Site, model_name: str | None = None):
+    def __init__(self, site: Site, model_name: str | None = None, heads=None):
+        """`heads`: a liveheads.LiveHeads to run the tag model's heads on every classified box (#206)."""
         self.site = site
         self.model_name = model_name
         self.model = "speciesnet (not loaded)"
+        self.heads = heads
         self._lock = threading.Lock()
         self._parts = None
+        self._feats: list[np.ndarray] = []  # filled by the classifier's feature hook, when heads are on
+        self._hooked = False
 
     def _load(self):
         if self._parts is None:
@@ -131,10 +135,17 @@ class SpeciesNetDetector:
             animals = [b for b, k in found if k == "animal"][:max_boxes]
             labels: dict[Box, Label] = {}
             top5s: dict[Box, list[tuple[str, float]]] = {}
+            heads: dict = {}
             if animals:
                 crops = [classifier.preprocess(image, bboxes=[BBox(b.x, b.y, b.w, b.h)]) for b in animals]
                 keys = [f"box{i}" for i in range(len(animals))]
+                hooked = self._hook(classifier)
+                self._feats.clear()
                 results = classifier.batch_predict(keys, crops)
+                if hooked and self._feats:
+                    scores = self.heads.score(np.concatenate(self._feats))
+                    if scores is not None and len(scores) == len(animals):
+                        heads = dict(zip(animals, scores))
                 geo = {"country": self.site.country, **({"admin1_region": self.site.admin1_region}
                                                         if self.site.admin1_region else {})}
                 for key, box, result in zip(keys, animals, results):
@@ -156,8 +167,31 @@ class SpeciesNetDetector:
                 nearest = min(labels, key=lambda b: (b.x - box.x) ** 2 + (b.y - box.y) ** 2, default=None)
                 label = labels[nearest] if nearest else ANIMAL
             bird_group = bird_group_from_scores(top5s.get(box, [])) if label.taxonomy.startswith("aves;;") else None
-            detections.append(Detection(box, label, visit_key(label, bird_group)))
+            key, head = visit_key(label, bird_group), heads.get(box)
+            if head is not None:
+                from camera_mcp.liveheads import relabel
+
+                named, key, original = relabel(label, key, head, self.heads.group_p)
+                detections.append(Detection(box, named, key, heads=head, original=original))
+            else:
+                detections.append(Detection(box, label, key))
         return detections
+
+    def _hook(self, classifier) -> bool:
+        """Hook the classifier's features once, if heads are on; False if they're off or it can't be hooked."""
+        if self.heads is None:
+            return False
+        if not self._hooked:
+            from camera_mcp.liveheads import feature_hook
+
+            try:
+                feature_hook(classifier, self._feats)
+            except (AttributeError, StopIteration) as e:
+                log.warning("tag model heads off: can't read SpeciesNet's features (%s)", e or "no dense layer")
+                self.heads = None
+                return False
+            self._hooked = True
+        return True
 
     @staticmethod
     def _boxes(mega, image, window: tuple[float, float, float, float]) -> list[tuple[Box, str]]:
