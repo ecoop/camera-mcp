@@ -147,6 +147,9 @@ ADDED_COLUMNS = {
         # recorded (visits from before this column; readers take started_at minus the camera's pre-roll)
         "tagmodel": "TEXT",  # JSON {model, boxes, renamed, real, speciesnet: {label, taxonomy, grp}}: what the
         # tag model's live heads did (liveheads.summary), with SpeciesNet's own answer; NULL: they didn't run
+        "counted": "INTEGER",  # most at once as the owner's box tags count it (a box tagged as holding
+        # several animals adds the extra ones to its frame); NULL: no box says several. Readers take the
+        # larger of this and max_count, so a still-open visit's later frames can still raise it
     },
     "visit_labels": {
         "species": "TEXT",  # what it actually was, if the human said: the right name for 'wrong_species',
@@ -157,6 +160,8 @@ ADDED_COLUMNS = {
     },
     "box_labels": {
         "via": "TEXT",  # how the tag was made (VIAS); NULL: from before it was recorded
+        "count": "INTEGER",  # how many animals the box really holds, 2 or more (one box around a few
+        # songbirds); NULL: one, or not said. Never on 'false'. The tag model ignores it
     },
     "analysis_stats": {
         "thinned": "INTEGER NOT NULL DEFAULT 0",  # segments analysed at one frame because the queue was behind
@@ -176,6 +181,24 @@ ADDED_COLUMNS = {
 
 
 NOTE_MAX = 1000  # characters kept of a note on a favourite
+COUNT_MAX = 99  # most animals one box tag can say it holds ("5+" in the viewer is 5)
+KEEP = object()  # set_box_label: leave the box's count as it is
+
+
+def box_count(verdict: str | None, count) -> int | None:
+    """A box tag's count: an int of 2 to COUNT_MAX, or None for one (None, 0 or 1). Raises ValueError
+    for anything else, or for several on a 'false' box (nothing real was there)."""
+    if count is None:
+        return None
+    if isinstance(count, bool) or not isinstance(count, int):
+        raise ValueError("count must be a whole number")
+    if count <= 1:
+        return None
+    if count > COUNT_MAX:
+        raise ValueError(f"count can be at most {COUNT_MAX}")
+    if verdict == "false":
+        raise ValueError("a 'false' box can't hold several animals: nothing real was there")
+    return count
 
 
 def _via(via: str | None) -> str | None:
@@ -398,13 +421,17 @@ class Store:
             )
 
     def set_box_label(self, visit_id: int, frame_ts: str, box: int, verdict: str | None,
-                      species: str | None = None, *, via: str | None = None) -> None:
+                      species: str | None = None, *, via: str | None = None, count=KEEP) -> None:
         """Record a human's verdict on one box: the `box`-th of the visit's frame at `frame_ts`
         (visit_frames.ts), replacing any earlier one, and `via` how it was made (VIAS); verdict None
-        removes it. Raises ValueError for an unknown verdict or via, a species on 'false', or a frame or
-        box the visit doesn't have."""
+        removes it. `count`: how many animals the box holds (2+; None or 1: one), or KEEP to leave
+        what the box said before (a 'false' verdict always clears it). The visit's `counted` follows.
+        Raises ValueError for an unknown verdict or via, a species or several on 'false', a bad count,
+        or a frame or box the visit doesn't have."""
         species = _species(verdict, species) if verdict is not None else None
         via = _via(via)
+        if count is not KEEP:
+            count = box_count(verdict, count)
         with self._lock:
             row = self._db.execute("SELECT boxes FROM visit_frames WHERE visit_id = ? AND ts = ?",
                                    (visit_id, frame_ts)).fetchone()
@@ -415,13 +442,34 @@ class Store:
             if verdict is None:
                 self._db.execute("DELETE FROM box_labels WHERE visit_id = ? AND frame_ts = ? AND box = ?",
                                  (visit_id, frame_ts, box))
+                self._recount(visit_id)
                 return
+            if count is KEEP:
+                old = self._db.execute("SELECT count FROM box_labels WHERE visit_id = ? AND frame_ts = ? AND box = ?",
+                                       (visit_id, frame_ts, box)).fetchone()
+                count = old[0] if old and verdict != "false" else None
             self._db.execute(
-                "INSERT INTO box_labels (visit_id, frame_ts, box, verdict, species, at, via)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(visit_id, frame_ts, box) DO UPDATE SET"
-                " verdict = excluded.verdict, species = excluded.species, at = excluded.at, via = excluded.via",
-                (visit_id, frame_ts, box, verdict, species, iso(time.time()), via),
+                "INSERT INTO box_labels (visit_id, frame_ts, box, verdict, species, at, via, count)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(visit_id, frame_ts, box) DO UPDATE SET"
+                " verdict = excluded.verdict, species = excluded.species, at = excluded.at, via = excluded.via,"
+                " count = excluded.count",
+                (visit_id, frame_ts, box, verdict, species, iso(time.time()), via, count),
             )
+            self._recount(visit_id)
+
+    def _recount(self, visit_id: int) -> None:
+        """Set the visit's `counted` from its box tags: over the frames with a box tagged as several,
+        the most of (that frame's boxes + the extra animals), or NULL when no box says several. Call
+        with the lock held."""
+        best = None
+        for ts, extra in self._db.execute(
+                "SELECT frame_ts, SUM(count - 1) FROM box_labels WHERE visit_id = ? AND count > 1"
+                " GROUP BY frame_ts", (visit_id,)).fetchall():
+            row = self._db.execute("SELECT boxes FROM visit_frames WHERE visit_id = ? AND ts = ?",
+                                   (visit_id, ts)).fetchone()
+            n = len(json.loads(row[0] or "[]")) + extra if row else extra + 1
+            best = max(best or 0, n)
+        self._db.execute("UPDATE visits SET counted = ? WHERE id = ?", (best, visit_id))
 
     def set_favorite(self, visit_id: int, on: bool, kind: str = "still", clip_at: float | None = None,
                      note: str | None = None) -> None:

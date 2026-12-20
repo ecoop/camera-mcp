@@ -15,8 +15,10 @@ from camera_mcp.history.base import (
     HistoryError,
     _fav_cols,
     _get,
+    _has_column,
     _note_words,
     _tables,
+    at_once,
     parse_when,
 )
 from camera_mcp.taxa import UNIONS
@@ -84,7 +86,7 @@ class VisitQueries:
             "id": r["id"], "camera": r["camera"],
             "started": self._local(r["started_at"]), "last_seen": self._local(r["ended_at"]),
             "still_there": bool(_get(r, "open", 0)), "label": r["label"], "group": r["grp"],
-            "score": r["score"], "max_at_once": r["max_count"], "frames": r["frames"],
+            "score": r["score"], "max_at_once": at_once(r), "frames": r["frames"],
             "has_thumbnail": r["thumbnail"] is not None, "clip": r["clip"],
             "suppressed": _get(r, "suppressed"), "verdict": r["verdict"],
             "favorite": {"kind": _get(r, "fav_kind"), "clip_at": _get(r, "fav_at"), "note": _get(r, "fav_note"),
@@ -121,7 +123,8 @@ class VisitQueries:
             where = self._shown(db, where)
             tagged_false = self._tagged_false(db, where, params)
             tagged, tagged_params = self._as_tagged(db)
-            rows = db.execute(f"SELECT label, grp, camera, started_at, max_count FROM {tagged} WHERE {where}"
+            counted = ", counted" if _has_column(db, "counted") else ""
+            rows = db.execute(f"SELECT label, grp, camera, started_at, max_count{counted} FROM {tagged} WHERE {where}"
                               " LIMIT 100000", (*tagged_params, *params)).fetchall()
 
             def key(r) -> str:
@@ -134,7 +137,7 @@ class VisitQueries:
             for r in rows:
                 a = agg.setdefault(key(r), {"key": key(r), "visits": 0, "max_at_once": 0, "first": None, "last": None})
                 a["visits"] += 1
-                a["max_at_once"] = max(a["max_at_once"], r["max_count"])
+                a["max_at_once"] = max(a["max_at_once"], at_once(r))
                 a["first"] = min(a["first"] or r["started_at"], r["started_at"])
                 a["last"] = max(a["last"] or r["started_at"], r["started_at"])
             out = sorted(agg.values(), key=(lambda a: a["key"]) if group_by in ("hour", "day") else (lambda a: -a["visits"]))

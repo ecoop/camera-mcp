@@ -14,7 +14,7 @@ from starlette.routing import Route
 
 from camera_mcp.boxtags import visit_from_boxes
 from camera_mcp.history import HistoryError
-from camera_mcp.store import VERDICTS, VIAS, Store
+from camera_mcp.store import VERDICTS, VIAS, Store, box_count
 from camera_mcp.web.context import Context
 
 FROM_BOXES = "from boxes"  # the note on a visit tag its boxes set
@@ -92,7 +92,8 @@ def routes(ctx: Context) -> list[Route]:
     async def api_box_label_set(request: Request):
         """Tag one box: {"ts": its frame's time, "box": its index (both from /api/visit/{id}/boxes),
         "verdict": real | false | wrong_species | null to clear, "species": optional, "via": how (store.VIAS;
-        default "api")}. Once every box on
+        default "api"), "count": optional, how many animals the box holds (2+; null or 1: one; left out:
+        as the box said before)}. Once every box on
         the still has its own tag, they tag the visit (boxtags.visit_from_boxes, noted "from boxes"):
         the reply's `complete` says so, and `label` is the visit's tag now."""
         if not ctx.editable:
@@ -120,11 +121,17 @@ def routes(ctx: Context) -> list[Route]:
             return JSONResponse({"error": f"verdict must be one of {', '.join(VERDICTS)}, or null"}, status_code=400)
         if species and verdict in (None, "false"):
             return JSONResponse({"error": "only a real or wrong_species box can name a species"}, status_code=400)
+        if "count" in body:
+            try:
+                box_count(verdict, body["count"])
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
         if not ctx.db_path.exists():
             return JSONResponse({"error": "there's no visit log yet: the monitor hasn't run"}, status_code=503)
         store = Store(ctx.db_path)
         try:
-            store.set_box_label(vid, ts, box, verdict, species, via=via)
+            store.set_box_label(vid, ts, box, verdict, species, via=via,
+                                **({"count": body["count"]} if "count" in body else {}))
             d = history.visit_boxes(vid)
             still = d["frames"][d["best"]] if d["frames"] else None
             derived = visit_from_boxes(still["tags"]) if still and still["ts"] == ts else None
@@ -137,8 +144,18 @@ def routes(ctx: Context) -> list[Route]:
             return JSONResponse({"error": str(e)}, status_code=404)
         finally:
             store.close()
-        return JSONResponse({"ok": True, "box": {"ts": ts, "i": box, "verdict": verdict, "species": species},
+        tag = next((t for f in d["frames"] if f["ts"] == ts for i, t in enumerate(f["tags"]) if i == box), None)
+        count = (tag or {}).get("count") if (tag or {}).get("source") == "box" else None
+        return JSONResponse({"ok": True, "box": {"ts": ts, "i": box, "verdict": verdict, "species": species,
+                                                 "count": count},
                              "complete": derived is not None, "label": label})
+
+    def api_several(request: Request):
+        """Boxes tagged as holding several animals (history.several_boxes), newest first; ?camera= for one."""
+        boxes = ctx.query(history.several_boxes, request.query_params.get("camera") or None)
+        if isinstance(boxes, Response):
+            return boxes
+        return JSONResponse({"boxes": boxes, "count": len(boxes)})
 
     def api_needs_box_tags(request: Request):
         """Visits tagged real whose still has a box with no tag yet (history.needs_box_tags), newest
@@ -311,6 +328,7 @@ def routes(ctx: Context) -> list[Route]:
         Route("/api/visit/{vid:int}/note", api_note_set, methods=["POST"]),
         Route("/api/visit/{vid:int}/moment", api_moment_extend, methods=["POST"]),
         Route("/api/labels/needs-box-tags", api_needs_box_tags),
+        Route("/api/labels/several", api_several),
         Route("/api/visit/{vid:int}/suggestion", api_visit_suggestion),
         Route("/api/labels/suggested", api_suggested),
         Route("/api/labels/species", api_tag_species),

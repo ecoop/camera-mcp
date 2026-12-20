@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-19_
+_Last updated: 2026-12-20_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -307,6 +307,15 @@ the tag row's order), **0** the whole visit; Tab reaches the buttons and Enter o
 The **boxes to tag** queue
 walks the real visits whose still still has an untagged box (narrowed to the camera filter): the
 ones to revisit before the stills are used as training data.
+
+One box sometimes holds **several animals** (a few songbirds close together). With a box picked,
+**holds ×2 ×3 ×4 ×5+** in the tag row says how many it really holds. On a box already tagged it saves
+at once; on one not yet tagged it goes with the box's next tag, and a second click undoes it. The
+saved line says it ("saved ✓ box 1: real ×3"). A visit's **most at once** then counts the frame's
+boxes plus the extra animals (stored as `visits.counted`; readers take the larger of that and the
+detector's count). The tag model ignores the count: the species is all a classifier needs.
+`/api/labels/several` lists every box tagged this way (visit, frame, box and its position), for
+splitting such boxes later and for counting how often the detector does this.
 
 Counts follow the tags, in Analytics' timeline and in `activity_summary` (so in Claude's answers
 too): a visit tagged false is left out, and one you named counts under that name and its group

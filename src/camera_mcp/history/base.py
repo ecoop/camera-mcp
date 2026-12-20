@@ -52,6 +52,12 @@ def _get(row: sqlite3.Row | None, key: str, default=None):
     return row[key] if row is not None and key in row.keys() else default
 
 
+def at_once(row: sqlite3.Row) -> int:
+    """A visit row's most at once: the detector's count, or more where the owner tagged a box as
+    holding several animals (visits.counted)."""
+    return max(row["max_count"] or 0, _get(row, "counted") or 0)
+
+
 def _tables(db: sqlite3.Connection) -> set[str]:
     return {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
@@ -203,7 +209,7 @@ class LogReader:
         taxonomy, so counts and the taxon filter follow the owner. Untagged visits are as logged."""
         if "visit_labels" not in _tables(db):
             return "visits", []
-        sup = ", v.suppressed" if _gated(db) else ""
+        sup = (", v.suppressed" if _gated(db) else "") + (", v.counted" if _has_column(db, "counted") else "")
         names = ([r[0] for r in db.execute("SELECT DISTINCT species FROM visit_labels WHERE species IS NOT NULL")]
                  if "species" in {r[1] for r in db.execute("PRAGMA table_info(visit_labels)")} else [])
         cols, join, params = "v.label, v.grp, v.taxonomy", "", []
