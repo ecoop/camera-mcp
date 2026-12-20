@@ -1,6 +1,6 @@
 # Running the monitor on the Mac Studio
 
-_Last updated: 2026-12-12_
+_Last updated: 2026-12-19_
 
 The monitor identifies animals with SpeciesNet, which needs a GPU to keep up. On Apple Silicon
 (the Mac Studio M2) PyTorch uses the GPU (MPS); on the Intel MacBook it is CPU-only and far too
@@ -48,6 +48,12 @@ Keychain**, and only a logged-in session can read it. So:
 - The Studio must be **logged in** (enable automatic login if it runs headless).
 - It must **not sleep**. The service wraps the monitor in `caffeinate -s`, and also set
   System Settings > Energy > "Prevent automatic sleeping when the display is off".
+
+The agent runs at **Standard** priority (`ProcessType`), not Background: launchd throttles a
+Background agent's CPU and disk access, which made decoding and MegaDetector about 4x slower on the
+Studio (0.72 s a frame against 0.18 s) and left the analyzer thinning and dropping footage. After
+changing it, re-run `install-service.sh` so launchd picks it up; `launchctl print` then shows
+`spawn type = standard`.
 
 Logs go to `data/monitor.log`. Status: `launchctl print gui/$(id -u)/camera-mcp`.
 
