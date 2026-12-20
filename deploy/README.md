@@ -53,7 +53,12 @@ The agent runs at **Standard** priority (`ProcessType`), not Background: launchd
 Background agent's CPU and disk access, which made decoding and MegaDetector about 4x slower on the
 Studio (0.72 s a frame against 0.18 s) and left the analyzer thinning and dropping footage. After
 changing it, re-run `install-service.sh` so launchd picks it up; `launchctl print` then shows
-`spawn type = standard`.
+`spawn type = daemon (3)` (launchd's name for Standard) instead of `background (5)`.
+
+Every `install-*.sh` reloads its agent through `deploy/launchd.sh`, which waits for launchd to finish
+stopping the old job and retries the start a few times. A bare stop-then-start can fail with
+"Bootstrap failed: 5: Input/output error" and leave the agent unloaded (the monitor stopped); the
+helper exits with an error if it still can't load it.
 
 Logs go to `data/monitor.log`. Status: `launchctl print gui/$(id -u)/camera-mcp`.
 

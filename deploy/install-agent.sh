@@ -11,6 +11,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$REPO/deploy/launchd.sh"
 DATA="${CAMERA_MCP_DATA:-$REPO/data}"
 TEMPLATE="$REPO/deploy/agent.plist.template"
 BREW_BIN="$( { command -v brew >/dev/null && dirname "$(command -v brew)"; } || echo /opt/homebrew/bin )"
@@ -46,8 +47,7 @@ esac
 mkdir -p "$DATA" "$(dirname "$PLIST")"
 render > "$PLIST"
 plutil -lint "$PLIST" >/dev/null
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+reload_agent "$LABEL" "$PLIST"
 echo "installed $LABEL: $JOB every weekday $DAY (0=Sunday) at $TIME (local), by email"
 echo "  test now:  $REPO/.venv/bin/camera-agent $JOB        (add --email to mail it)"
 echo "  logs:      $DATA/agent.log ; reports in $DATA/agent/$JOB/"

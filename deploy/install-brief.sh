@@ -15,6 +15,7 @@ set -euo pipefail
 
 LABEL="${CAMERA_MCP_BRIEF_LABEL:-camera-mcp.brief}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$REPO/deploy/launchd.sh"
 DATA="${CAMERA_MCP_DATA:-$REPO/data}"
 PLIST="${CAMERA_MCP_PLIST_DIR:-$HOME/Library/LaunchAgents}/$LABEL.plist"
 TEMPLATE="$REPO/deploy/morning-brief.plist.template"
@@ -58,8 +59,7 @@ esac
 mkdir -p "$DATA" "$(dirname "$PLIST")"
 render > "$PLIST"
 plutil -lint "$PLIST" >/dev/null
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+reload_agent "$LABEL" "$PLIST"
 echo "installed $LABEL: brief (last $SINCE) to ${RECIPIENT:-email} at $TIMES (local)"
 echo "  test now:  deploy/morning-brief.sh '$RECIPIENT'"
 echo "  logs:      $DATA/brief.log ; briefs in $DATA/briefs/"
