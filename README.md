@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-18_
+_Last updated: 2026-12-19_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -47,9 +47,25 @@ a source URL or credential is never returned. The history tools read the monitor
 `data/monitor.db` read-only.
 
 `since` and `until` take ISO times or durations ago (`15m`, `4h`, `3d`, `2w`), `today`,
-`yesterday`. `taxon` takes a group (`songbirds`, `jays`, `crows`, `doves/pigeons`, `hawks`, `owls`,
-`cat`, `dog`, `rat`, `squirrel`, `skunk`, `raccoon`, `opossum`, `fox`, `coyote`, `person`), the union
-`night-critters`, a class (`bird`, `mammal`) or a common name. `overlapping` finds visits that
+`yesterday`. `taxon` takes a group (`jays`, `crows`, `doves/pigeons`, `hawks`, `owls`, `woodpeckers`,
+the songbird subgroups `finches`, `towhees`, `juncos`, `sparrows`, `chickadees`, `titmice`,
+`warblers`, `wrens`, `nuthatches`, `thrushes`, and `cat`, `dog`, `rat`, `squirrel`, `skunk`, `raccoon`,
+`opossum`, `fox`, `coyote`, `person`), a union (`songbirds`, `night-critters`), a class (`bird`,
+`mammal`) or a common name.
+
+**Songbird subgroups (#210).** A songbird is put in a subgroup by SpeciesNet's taxonomy: finches
+(house finch, pine siskin, lesser goldfinch), towhees, juncos, sparrows (golden- and white-crowned),
+chickadees, titmice, warblers, wrens, nuthatches and thrushes (hermit thrush, robin). Towhees and
+juncos share the sparrows' family and are matched by genus first. Any other songbird (black phoebe,
+black-headed grosbeak) stays `songbirds`, as does every songbird logged before the subgroups.
+Asking for `songbirds` means all of them (a union), so counts, the brief and alerts keep their
+meaning. Woodpeckers aren't songbirds: they're a bird group of their own. Tagging a songbird with a
+species ("house finch") or a subgroup ("finch") files it in the subgroup, and that's "more precise",
+not a wrong species. Old visits keep the group they were logged under, but a tag naming a species
+counts in its subgroup. The tag model learns a subgroup once it has 8 tagged training boxes; until
+then those boxes count as songbirds, and the nightly comparison scores subgroups as songbirds so a
+model that has learned finches isn't judged against one that hasn't on finer names. SpeciesNet has
+no Townsend's warbler: tag those `warblers`. `overlapping` finds visits that
 overlapped another kind on the same camera: `taxon=cat, overlapping=bird` is cats among the birds.
 
 Every history answer carries `coverage`: the share of the time each camera was actually being

@@ -6,16 +6,28 @@ Generated from `camera_mcp/taxa.py`; don't edit by hand.
 ## Groups
 
 Each visit is put in one group, checked in this order (the first match wins, so crows and
-jays are not counted as songbirds).
+jays are not counted as songbirds, and finches, sparrows and the other subgroups are sorted out
+before the `songbirds` catch-all). Asking for `songbirds` means the union: all of them.
 
 | group | covers (SpeciesNet taxonomy prefixes) |
 |---|---|
 | `crows` | `aves;passeriformes;corvidae;corvus` |
 | `jays` | `aves;passeriformes;corvidae` |
+| `finches` | `aves;passeriformes;fringillidae` |
+| `towhees` | `aves;passeriformes;passerellidae;pipilo`, `aves;passeriformes;passerellidae;melozone` |
+| `juncos` | `aves;passeriformes;passerellidae;junco` |
+| `sparrows` | `aves;passeriformes;passerellidae` |
+| `chickadees` | `aves;passeriformes;paridae;poecile` |
+| `titmice` | `aves;passeriformes;paridae;baeolophus` |
+| `warblers` | `aves;passeriformes;parulidae` |
+| `wrens` | `aves;passeriformes;troglodytidae` |
+| `nuthatches` | `aves;passeriformes;sittidae` |
+| `thrushes` | `aves;passeriformes;turdidae` |
 | `songbirds` | `aves;passeriformes` |
 | `doves/pigeons` | `aves;columbiformes` |
 | `hawks` | `aves;accipitriformes`, `aves;falconiformes` |
 | `owls` | `aves;strigiformes` |
+| `woodpeckers` | `aves;piciformes;picidae` |
 | `dog` | `mammalia;carnivora;canidae;canis;familiaris` |
 | `cat` | `mammalia;carnivora;felidae;felis;catus` |
 | `rat` | `mammalia;rodentia;muridae;rattus` |
@@ -35,6 +47,7 @@ Groups of groups, for questions like "was the yard clear?".
 | union | groups |
 |---|---|
 | `night-critters` | `raccoon`, `skunk`, `opossum` |
+| `songbirds` | `finches`, `towhees`, `juncos`, `sparrows`, `chickadees`, `titmice`, `warblers`, `wrens`, `nuthatches`, `thrushes`, `songbirds` |
 
 ## Classes
 

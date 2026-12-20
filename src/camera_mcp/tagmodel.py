@@ -258,6 +258,29 @@ def balanced_accuracy(y: np.ndarray, got: np.ndarray, classes: int) -> float:
     return float(np.mean(recalls)) if recalls else 0.0
 
 
+def roll_up(exs: list[Example], test: np.ndarray) -> Counter:
+    """Name each example of a subgroup with fewer than MIN_CLASS training boxes by its parent instead
+    (a few finches count as songbirds until there are enough to learn finches), test days included, so
+    those tags still teach the parent rather than dropping out. Returns {(group, parent): boxes}."""
+    from camera_mcp.taxa import parent_group
+
+    train = Counter(e.group for e, t in zip(exs, test) if e.real and e.group and not t)
+    rolled: Counter = Counter()
+    for e in exs:
+        if e.real and e.group and train[e.group] < MIN_CLASS and (parent := parent_group(e.group)):
+            rolled[(e.group, parent)] += 1
+            e.group = parent
+    return rolled
+
+
+def coarse(group: str | None) -> str | None:
+    """A group as the nightly comparison scores it: a songbird subgroup counts as songbirds, so a model
+    that has learned finches is judged against one that hasn't on what both can name."""
+    from camera_mcp.taxa import parent_group
+
+    return parent_group(group) or group if group else group
+
+
 def run(history: History, data_dir: Path, *, test_days: int = 7, make_featurizer=Featurizer, log=print) -> Path:
     """Export, train and measure; returns the run's directory under data/tagmodel/ (model.pt,
     report.md, report.json). The test set is the last `test_days` days that have tags."""
@@ -285,6 +308,9 @@ def run(history: History, data_dir: Path, *, test_days: int = 7, make_featurizer
     cut = max(np.unique(conf[~test]), key=lambda t: balanced_accuracy(real[~test], (conf[~test] >= t).astype(int), 2))
 
     # group, for real boxes the owner's tags name
+    rolled = roll_up(exs, test)
+    if rolled:
+        log("rolled up (too few to learn yet): " + ", ".join(f"{g} -> {p} ({n})" for (g, p), n in sorted(rolled.items())))
     have = [i for i, e in enumerate(exs) if e.real and e.group]
     train_counts = Counter(exs[i].group for i in have if not test[i])
     names = sorted(g for g, n in train_counts.items() if n >= MIN_CLASS)
@@ -428,7 +454,8 @@ def latest_model(data_dir: Path) -> Path:
 
 def score(model_dir: Path, exs: list[Example], x: np.ndarray, test: np.ndarray) -> dict:
     """A trained run's scores on the test boxes: balanced accuracy at real or false, and the share of
-    named real boxes whose group it gets right (a group it can't name counts as wrong)."""
+    named real boxes whose group it gets right (a group it can't name counts as wrong). Groups are
+    compared `coarse`ly: a finch named songbirds, or songbirds named a finch, counts as right."""
     import torch
 
     m = torch.load(model_dir / "model.pt", weights_only=False)
@@ -440,7 +467,7 @@ def score(model_dir: Path, exs: list[Example], x: np.ndarray, test: np.ndarray) 
     right = 0
     if named:
         g, _ = predict(*m["group"], xs[named])
-        right = sum(m["groups"][k] == tests[i].group for k, i in zip(g, named))
+        right = sum(coarse(m["groups"][k]) == coarse(tests[i].group) for k, i in zip(g, named))
     return {"real": round(balanced_accuracy(real, got, 2), 4), "group": round(right / len(named), 4) if named else 0.0,
             "group_boxes": len(named)}
 

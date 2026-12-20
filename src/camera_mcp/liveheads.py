@@ -78,8 +78,10 @@ def relabel(label, key: str, head: Head | None, group_p: float):
     """(label, key, original) for a box after the heads: the group head's group when it's at least
     `group_p` sure, the real head thinks there's an animal, and SpeciesNet's answer is keyed otherwise
     (original: SpeciesNet's label); else SpeciesNet's own (original None)."""
-    if head is None or head.p < group_p or head.real < 0.5 or head.group == key:
-        return label, key, None
+    from camera_mcp.taxa import UNIONS
+
+    if head is None or head.p < group_p or head.real < 0.5 or head.group == key or key in UNIONS.get(head.group, ()):
+        return label, key, None  # (SpeciesNet's finer answer stands: a finch the heads only call songbirds)
     named = group_label(head.group, head.p)
     if named is None:
         return label, key, None

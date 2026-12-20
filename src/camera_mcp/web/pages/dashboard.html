@@ -1086,6 +1086,8 @@ async function loadStatsGrid(el){const d=await (await fetch('/api/stats/all?'+wi
   el.innerHTML=html;}
 // ---- visits timeline (what visited, when) ----
 const GROUP_CLASS={songbirds:'birds',jays:'birds',crows:'birds','doves/pigeons':'birds',hawks:'birds',owls:'birds',bird:'birds',
+  finches:'birds',towhees:'birds',juncos:'birds',sparrows:'birds',chickadees:'birds',titmice:'birds',warblers:'birds',
+  wrens:'birds',nuthatches:'birds',thrushes:'birds',woodpeckers:'birds',
   raccoon:'night',skunk:'night',opossum:'night', rat:'rodents',squirrel:'rodents',rodent:'rodents',
   cat:'pets',dog:'pets', fox:'canids',coyote:'canids', person:'person'};
 const TL_CLASSES=[['birds','birds','--c-birds'],['night','night-critters','--c-night'],['rodents','rodents','--c-rodents'],

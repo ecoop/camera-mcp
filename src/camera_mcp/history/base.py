@@ -12,7 +12,7 @@ from pathlib import Path
 
 from camera_mcp import times
 from camera_mcp.config import Camera, Site, find_camera
-from camera_mcp.taxa import CLASS_NAMES, GROUPS, UNIONS, expand_taxon
+from camera_mcp.taxa import CLASS_NAMES, GROUPS, SINGULAR, UNIONS, expand_taxon, group_of
 from camera_mcp.times import iso
 
 GROUP_NAMES = {g for g, _ in GROUPS} | {"bird", "mammal", "animal", "person", "vehicle"}
@@ -88,9 +88,11 @@ def _gated(db: sqlite3.Connection) -> bool:
 
 def _named_as(db: sqlite3.Connection, name: str) -> tuple[str, str]:
     """The group and taxonomy a name the owner gave stands for: a group ("rat", or "owl" for owls) or
-    a class ("bird") as itself, else what the log files a visit of that name under, else just the
-    name (no taxonomy)."""
+    a class ("bird") as itself, else what the log files a visit of that name under (its group worked
+    out again from the taxonomy, so a name logged before a group existed lands in it: a house finch
+    logged as songbirds is a finch now), else just the name (no taxonomy)."""
     q = name.strip().lower()
+    q = SINGULAR.get(q, q)
     for group, prefixes in GROUPS:
         if q == group or q + "s" == group:
             return group, prefixes[0]
@@ -99,7 +101,9 @@ def _named_as(db: sqlite3.Connection, name: str) -> tuple[str, str]:
             return class_name, f"{cls};;;;"
     r = db.execute("SELECT grp, taxonomy FROM visits WHERE lower(label) = ? GROUP BY grp, taxonomy"
                    " ORDER BY COUNT(*) DESC LIMIT 1", (q,)).fetchone()
-    return (r["grp"], r["taxonomy"]) if r else (name, "")
+    if not r:
+        return name, ""
+    return group_of(r["taxonomy"]) or r["grp"], r["taxonomy"]
 
 
 class LogReader:

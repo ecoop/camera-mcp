@@ -15,9 +15,11 @@ find_visits(note="owl rat") finds them by their words, from any date: use it fir
 about a remembered event. One note can cover several visits of the same event (`favorite.with`).
 
 Filters: `since`/`until` take ISO times (local if no zone) or durations ago (15m, 4h, 3d, 2w),
-today, yesterday. `taxon` takes a group (songbirds, jays, crows, doves/pigeons, hawks, owls,
-cat, dog, rat, squirrel, rodent, skunk, raccoon, opossum, fox, coyote, person), the union
-night-critters (raccoon, skunk, opossum), a class (bird, mammal), or a common name. `tag`
+today, yesterday. `taxon` takes a group (jays, crows, doves/pigeons, hawks, owls, woodpeckers;
+the songbird subgroups finches, towhees, juncos, sparrows, chickadees, titmice, warblers, wrens,
+nuthatches, thrushes; cat, dog, rat, squirrel, rodent, skunk, raccoon, opossum, fox, coyote, person),
+a union (songbirds: every subgroup plus the songbirds not sorted finer; night-critters: raccoon,
+skunk, opossum), a class (bird, mammal), or a common name. `tag`
 picks cameras by role (list_cameras shows tags). Camera names match loosely.
 
 Be honest about absence: every history answer has `coverage`, the share of the time each

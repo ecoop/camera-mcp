@@ -16,10 +16,23 @@ from dataclasses import dataclass
 GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crows", ("aves;passeriformes;corvidae;corvus",)),
     ("jays", ("aves;passeriformes;corvidae",)),
-    ("songbirds", ("aves;passeriformes",)),
+    # Songbird subgroups (#210), before the songbirds catch-all. Towhees and juncos share the New World
+    # sparrows' family, so they're matched by genus first; chickadees and titmice share a family too.
+    ("finches", ("aves;passeriformes;fringillidae",)),
+    ("towhees", ("aves;passeriformes;passerellidae;pipilo", "aves;passeriformes;passerellidae;melozone")),
+    ("juncos", ("aves;passeriformes;passerellidae;junco",)),
+    ("sparrows", ("aves;passeriformes;passerellidae",)),
+    ("chickadees", ("aves;passeriformes;paridae;poecile",)),
+    ("titmice", ("aves;passeriformes;paridae;baeolophus",)),
+    ("warblers", ("aves;passeriformes;parulidae",)),
+    ("wrens", ("aves;passeriformes;troglodytidae",)),
+    ("nuthatches", ("aves;passeriformes;sittidae",)),
+    ("thrushes", ("aves;passeriformes;turdidae",)),
+    ("songbirds", ("aves;passeriformes",)),  # any other songbird, and every songbird logged before #210
     ("doves/pigeons", ("aves;columbiformes",)),
     ("hawks", ("aves;accipitriformes", "aves;falconiformes")),
     ("owls", ("aves;strigiformes",)),
+    ("woodpeckers", ("aves;piciformes;picidae",)),  # not songbirds: a bird group of their own
     ("dog", ("mammalia;carnivora;canidae;canis;familiaris",)),
     ("cat", ("mammalia;carnivora;felidae;felis;catus",)),
     ("rat", ("mammalia;rodentia;muridae;rattus",)),
@@ -32,9 +45,20 @@ GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("coyote", ("mammalia;carnivora;canidae;canis;latrans",)),
     ("person", ("mammalia;primates;hominidae;homo",)),
 )
-BIRD_GROUPS = ("crows", "jays", "songbirds", "doves/pigeons", "hawks", "owls")
-# Groups of groups, for questions ("is the dog yard clear?").
-UNIONS = {"night-critters": ("raccoon", "skunk", "opossum")}
+SONGBIRD_SUBGROUPS = ("finches", "towhees", "juncos", "sparrows", "chickadees", "titmice", "warblers", "wrens",
+                      "nuthatches", "thrushes")
+BIRD_GROUPS = ("crows", "jays", *SONGBIRD_SUBGROUPS, "songbirds", "doves/pigeons", "hawks", "owls", "woodpeckers")
+# Groups of groups, for questions ("is the dog yard clear?"). "songbirds" is both: the union asked about
+# (every songbird, subgroups included) and the group of the ones not sorted finer, so a question about
+# songbirds still counts them all, and visits logged before the subgroups existed.
+UNIONS = {"night-critters": ("raccoon", "skunk", "opossum"), "songbirds": (*SONGBIRD_SUBGROUPS, "songbirds")}
+# Singular names whose plural isn't just + "s", so "finch" names the finches group.
+SINGULAR = {"finch": "finches", "titmouse": "titmice", "nuthatch": "nuthatches", "thrush": "thrushes"}
+
+
+def parent_group(group: str) -> str | None:
+    """The union a group sorts more finely: "songbirds" for a songbird subgroup, else None."""
+    return next((u for u, members in UNIONS.items() if group in members and group != u and u in dict(GROUPS)), None)
 BIRD_GROUP_MIN = 0.3  # summed top-5 score a bird group needs before an unsorted "bird" is put in it
 
 # Groups that only hold what wasn't sorted finer: a group inside one is more precise, not another animal
@@ -106,7 +130,10 @@ def bird_group_from_scores(top5: list[tuple[str, float]]) -> str | None:
     if not totals:
         return None
     group, total = max(totals.items(), key=lambda kv: kv[1])
-    return group if total >= BIRD_GROUP_MIN else None
+    if total >= BIRD_GROUP_MIN:
+        return group
+    songbirds = sum(v for g, v in totals.items() if g in UNIONS["songbirds"])  # split between subgroups
+    return "songbirds" if songbirds >= BIRD_GROUP_MIN else None
 
 
 def allowed(label: Label, allowlist: tuple[str, ...]) -> Label:
@@ -136,7 +163,7 @@ def visit_key(label: Label, bird_group: str | None = None) -> str:
 def expand_taxon(query: str) -> list[str]:
     """The taxonomy prefixes a question's taxon means: a union, a group, or a prefix itself."""
     if query in UNIONS:
-        return [p for g in UNIONS[query] for p in expand_taxon(g)]
+        return list(dict.fromkeys(p for g in UNIONS[query] for p in (dict(GROUPS)[g] if g == query else expand_taxon(g))))
     for group, prefixes in GROUPS:
         if query == group:
             return list(prefixes)
@@ -154,7 +181,8 @@ def reference_markdown() -> str:
              "Generated from `camera_mcp/taxa.py`; don't edit by hand.", "",
              "## Groups", "",
              "Each visit is put in one group, checked in this order (the first match wins, so crows and",
-             "jays are not counted as songbirds).", "",
+             "jays are not counted as songbirds, and finches, sparrows and the other subgroups are sorted out",
+             "before the `songbirds` catch-all). Asking for `songbirds` means the union: all of them.", "",
              "| group | covers (SpeciesNet taxonomy prefixes) |", "|---|---|"]
     lines += [f"| `{g}` | {', '.join(f'`{p}`' for p in prefixes)} |" for g, prefixes in GROUPS]
     lines += ["", "## Unions", "", "Groups of groups, for questions like \"was the yard clear?\".", "",
@@ -188,7 +216,8 @@ def judge_name(logged: str, logged_taxonomy: str, name: str, name_group: str, na
     """The tag correcting a logged name with what it really was: (verdict, species).
 
     Judged against the log's *group*, the name the viewer shows: the same name -> real; something
-    under it -> real, named (more precise: animal -> cat, rodent -> rat, songbirds -> house finch);
+    under it -> real, named (more precise: animal -> cat, rodent -> rat, songbirds -> house finch, a finch
+    now that finches are a songbird subgroup);
     anything else -> wrong species, named (person -> cat). Our groups win over the tree: a jay is a
     passerine, but jays are their own group, so songbirds -> jays is wrong species (CATCH_ALL groups
     excepted: rodent -> rat is more precise). A name the log
@@ -203,7 +232,7 @@ def judge_name(logged: str, logged_taxonomy: str, name: str, name_group: str, na
         return ("real" if branches == ("",) or logged in CLASS_NAMES.values() else "wrong_species"), name
     if any(tax.startswith(b) for b in branches):
         own = group_of(name_taxonomy)
-        if own and own != logged and logged in dict(GROUPS) and logged not in CATCH_ALL:
+        if own and own != logged and logged in dict(GROUPS) and logged not in CATCH_ALL and own not in UNIONS.get(logged, ()):
             return "wrong_species", name  # under the branch, but its own group (jays in songbirds)
         return "real", name
     return "wrong_species", name
