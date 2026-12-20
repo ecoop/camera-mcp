@@ -8,7 +8,7 @@ from pathlib import Path
 
 from camera_mcp.boxtags import best_frame, box_tags
 from camera_mcp.config import find_camera
-from camera_mcp.history.base import HistoryError, _has_column, _tables, visit_roi
+from camera_mcp.history.base import HistoryError, _has_column, _tables, at_once, visit_roi
 
 
 class MediaQueries:
@@ -20,7 +20,7 @@ class MediaQueries:
         if row is None:
             raise HistoryError(f"no visit {visit_id}")
         caption = (f"visit {visit_id}: {row['label']} ({row['grp']}) on {row['camera']}, "
-                   f"{self._local(row['started_at'])} to {self._local(row['ended_at'])}, up to {row['max_count']} at once")
+                   f"{self._local(row['started_at'])} to {self._local(row['ended_at'])}, up to {at_once(row)} at once")
         path = data_dir / row["thumbnail"] if row["thumbnail"] else None
         if path is None or not path.exists():
             raise HistoryError(f"no thumbnail was kept for visit {visit_id} ({caption}): images of people may be "
@@ -47,9 +47,12 @@ class MediaQueries:
             label = self._label(db, visit_id)
             explicit = {}
             if "box_labels" in _tables(db):
-                via = "via" if "via" in {r[1] for r in db.execute("PRAGMA table_info(box_labels)")} else "NULL AS via"
-                explicit = {(r["frame_ts"], r["box"]): {"verdict": r["verdict"], "species": r["species"], "via": r["via"]}
-                            for r in db.execute(f"SELECT frame_ts, box, verdict, species, {via} FROM box_labels"
+                have = {r[1] for r in db.execute("PRAGMA table_info(box_labels)")}
+                via = "via" if "via" in have else "NULL AS via"
+                count = "count" if "count" in have else "NULL AS count"
+                explicit = {(r["frame_ts"], r["box"]): {"verdict": r["verdict"], "species": r["species"], "via": r["via"],
+                                                        **({"count": r["count"]} if r["count"] else {})}
+                            for r in db.execute(f"SELECT frame_ts, box, verdict, species, {via}, {count} FROM box_labels"
                                                 " WHERE visit_id = ?", (visit_id,))}
         frames = []
         for r in rows:

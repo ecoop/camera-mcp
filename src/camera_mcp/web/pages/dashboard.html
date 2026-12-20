@@ -234,7 +234,8 @@ dialog .boxtag{font-family:var(--mono);font-size:.72rem;color:var(--muted);displ
 .tgt.on{background:var(--accent-soft);border-color:var(--accent);color:var(--ink)}
 .tgt.t-real{color:var(--good)} .tgt.t-false{text-decoration:line-through} .tgt.t-wrong_species{color:#d9822b}
 .tgt.inh{font-style:italic}
-dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:none}
+.several{display:inline-flex;gap:.25rem;align-items:center;padding-left:.5rem;border-left:1px solid var(--line)}
+dialog .boxtag[hidden],.several[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:none}
 .spin{font-family:var(--mono);font-size:.72rem;width:11rem;padding:.12rem .4rem;border:1px solid var(--line);border-radius:6px;
   background:var(--frame);color:var(--ink)}
 .boxbtn.on{color:var(--warn);border-color:var(--warn)}
@@ -355,7 +356,9 @@ dialog .boxtag[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hidden]{display:non
     <button class="boxbtn" id="noteafter" title="this note also covers the visit just after, on this camera">+ visit after</button>
     <span id="notewith"></span><span class="noteerr" id="noteerr"></span></div>
   <div class="boxtag" id="boxtag" hidden><span>tag</span><span id="tgts"></span>
-    <button class="boxbtn" id="boxclear" hidden title="remove this box's own tag (it takes the visit's again, where that holds)">clear</button></div>
+    <button class="boxbtn" id="boxclear" hidden title="remove this box's own tag (it takes the visit's again, where that holds)">clear</button>
+    <span class="several" id="several" hidden title="one box around several animals (a few songbirds close together): how many it really holds.&#10;Counts toward the visit's most at once. On a box already tagged it saves at once; otherwise it goes with the box's next tag. Click again to undo">holds
+      <button class="boxbtn" data-n="2">&times;2</button><button class="boxbtn" data-n="3">&times;3</button><button class="boxbtn" data-n="4">&times;4</button><button class="boxbtn" data-n="5">&times;5+</button></span></div>
   <span class="vact">
     <span class="lblset" id="lblset" title="was this detection correct? (the whole visit, or the box picked above)&#10;keys: f false · r real · c correct… · a accept · n or → next · b or ← back · m a note · 1–9 a box · 0 the whole visit">
       <span class="logged" id="logged" hidden title="what the monitor logged it as: real means this is right, and correct… is judged against it">logged as <b id="loggedname"></b></span>
@@ -655,9 +658,10 @@ const corrected=(v,sp)=>v==='wrong_species'||(v==='real'&&!!sp);
 // Says what's saved, so a tag is never silent: "saved ✓ whole visit: real" just after, "your tag: …" on opening.
 function tagText(v,sp){return v==='false'?'false':v==='wrong_species'?'wrong species → '+sp:v==='real'&&sp?'more precise → '+sp
   :v==='real'?'real'+($('#loggedname').textContent?' ('+$('#loggedname').textContent+')':''):v;}
-function showSaved(v,sp,target,fresh){const el=$('#saved'); el.classList.remove('flash');
+const times=n=>n>1?' ×'+(n>=5?'5+':n):'';
+function showSaved(v,sp,target,fresh,n){const el=$('#saved'); el.classList.remove('flash');
   if(!v){el.textContent='';return;}
-  el.textContent=(fresh?'saved ✓ ':'your tag: ')+(target?target+': ':'')+tagText(v,sp);
+  el.textContent=(fresh?'saved ✓ ':'your tag: ')+(target?target+': ':'')+tagText(v,sp)+times(n);
   if(fresh){void el.offsetWidth; el.classList.add('flash');}}
 function markAccepted(){const b=$('#suggok'), a=SUGG&&SUGG.accept, done=!!(a&&curLabel&&curLabel.verdict===a.verdict
     &&(curLabel.species||'')===(a.species||''));
@@ -858,7 +862,7 @@ function openVisit(t){const id=t.dataset.id; $('#qdone').hidden=true;
   document.querySelectorAll('.mdot.cur').forEach(d=>d.classList.remove('cur'));
   const dot=document.querySelector('.mdot[data-id="'+id+'"]'); if(dot)dot.classList.add('cur'); refreshMapQ();
   loadSuggestion(id);
-  boxData=null; selBox=null; naming=false; savedName=''; mode='image'; boxesOn=true; stillFB=false; resetZoom(); $('#boxtag').hidden=true;
+  boxData=null; selBox=null; naming=false; savedName=''; ARMED=null; mode='image'; boxesOn=true; stillFB=false; resetZoom(); $('#boxtag').hidden=true;
   const img=$('#still'), vid=$('#clip video');
   img.style.display=''; vid.pause(); vid.removeAttribute('src'); vid.style.display='none';
   img.classList.remove('small'); img.style.visibility='hidden'; $('#boxov').style.display='none'; img.src='/media/visit/'+id+'/frame'+(AT?'?at='+encodeURIComponent(AT):'');
@@ -904,10 +908,10 @@ function renderBoxTag(){const bar=$('#boxtag'), {boxes}=stillBoxes(), clr=$('#bo
   const chip=(k,txt,cls,tip)=>'<button class="tgt '+cls+'" data-k="'+k+'" title="'+esc(tip)+'">'+esc(txt)+'</button>';
   let h=chip('all','whole visit'+(curLabel?' '+TAGMARK[curLabel.verdict]:''),selBox?'':'on','tag the whole visit: every box takes it where it must hold');
   [...boxes].sort((x,y)=>(y.conf||0)-(x.conf||0)).forEach(x=>{const t=x.tag;
-    h+=chip(x.i,'box '+(x.i+1)+' · '+Math.round((x.conf||0)*100)+'%'+(t?' '+TAGMARK[t.verdict]+(t.species?' '+t.species:''):''),
+    h+=chip(x.i,'box '+(x.i+1)+' · '+Math.round((x.conf||0)*100)+'%'+(t?' '+TAGMARK[t.verdict]+(t.species?' '+t.species:'')+(t.source==='box'?times(t.count):''):''),
       (t?'t-'+t.verdict+(t.source==='visit'?' inh':''):'')+(selBox&&selBox.i===x.i?' on':''),
       t?(t.source==='box'?'tagged ':'from the visit: ')+TAGTXT[t.verdict]:'no tag yet');});
-  $('#tgts').innerHTML=h; clr.hidden=!(b&&b.tag&&b.tag.source==='box'); markTarget();}
+  $('#tgts').innerHTML=h; clr.hidden=!(b&&b.tag&&b.tag.source==='box'); markSeveral(b); markTarget();}
 $('#tgts').addEventListener('click',e=>{const c=e.target.closest('.tgt'); if(!c)return; const {ts}=stillBoxes();
   selBox=c.dataset.k==='all'?null:{ts,i:+c.dataset.k}; drawBoxes();});
 // The tag buttons mark the target's own tag: the box picked, or the visit's.
@@ -924,18 +928,35 @@ function untaggedBox(){const {ts,boxes}=stillBoxes();
 // the viewer moves on; until then it picks the next box.
 async function setBoxTag(v,species,name=''){if(!labelEditable||!selBox||!curVisit)return;
   try{const r=await fetch('/api/visit/'+curVisit+'/box-label',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(name?{ts:selBox.ts,box:selBox.i,name,via:VIA}
-        :{ts:selBox.ts,box:selBox.i,verdict:v,species:v&&v!=='false'?species||'':'',via:VIA})});
-    if(!r.ok)return; const d=await r.json(), set=!!(v||name), which='box '+(selBox.i+1);
+      body:JSON.stringify({...(name?{ts:selBox.ts,box:selBox.i,name,via:VIA}
+        :{ts:selBox.ts,box:selBox.i,verdict:v,species:v&&v!=='false'?species||'':'',via:VIA}),
+        ...(ARMED&&ARMED.ts===selBox.ts&&ARMED.i===selBox.i&&v!=='false'&&(v||name)?{count:ARMED.n}:{})})});
+    if(!r.ok)return; const d=await r.json(), set=!!(v||name), which='box '+(selBox.i+1); ARMED=null;
     if(name)SPP=false; curLabel=d.label||curLabel; boxData=null; await loadBoxData();
     const bt=d.box||null;  // what the box now says, when the server returns it
-    if(set)showSaved(bt?bt.verdict:(name?'real':v),bt?bt.species:(name||species),which,true); else showSaved(null);
+    if(set)showSaved(bt?bt.verdict:(name?'real':v),bt?bt.species:(name||species),which,true,bt&&bt.count); else showSaved(null);
     if(d.complete){const t=tileOf(curVisit); if(t)t.dataset.verdict=d.label.verdict;
       mapRetag(String(curVisit),d.label.verdict);
       if(set&&(VIEW!=='map'||mapQ())&&t)setTimeout(advance,350);}
     else if(set)selBox=untaggedBox()||selBox;
     drawBoxes(); refreshBoxQueue(); loadPickerSpecies();}catch(e){}}
 $('#boxclear').onclick=()=>setBoxTag(null,'');
+// Several animals in one box: the count shows (and toggles) on the box picked. On a box with its own real
+// tag it saves at once (no moving on); on one without, it is held for the box's next tag (ARMED).
+let ARMED=null;
+function markSeveral(b){const el=$('#several'), own=b&&b.tag&&b.tag.source==='box'?b.tag:null;
+  if(!b||(own&&own.verdict==='false')){el.hidden=true; ARMED=null; return;}
+  if(ARMED&&(ARMED.ts!==selBox.ts||ARMED.i!==selBox.i))ARMED=null;
+  const n=own?own.count||0:(ARMED?ARMED.n:0); el.hidden=false;
+  el.querySelectorAll('button').forEach(x=>{x.classList.toggle('on',+x.dataset.n===Math.min(n,5)); x.disabled=!labelEditable;});}
+$('#several').addEventListener('click',async e=>{const x=e.target.closest('button'); if(!x||x.disabled||!selBox||!curVisit)return;
+  const {boxes}=stillBoxes(), b=boxes.find(y=>y.i===selBox.i), own=b&&b.tag&&b.tag.source==='box'?b.tag:null, n=+x.dataset.n;
+  if(!own){ARMED=ARMED&&ARMED.n===n?null:{ts:selBox.ts,i:selBox.i,n}; markSeveral(b); return;}
+  const count=(own.count||0)===n||(n===5&&own.count>=5)?null:n;
+  try{const r=await fetch('/api/visit/'+curVisit+'/box-label',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ts:selBox.ts,box:selBox.i,verdict:own.verdict,species:own.species||'',count,via:VIA})});
+    if(!r.ok)return; const d=await r.json(); curLabel=d.label||curLabel; boxData=null; await loadBoxData();
+    showSaved(d.box.verdict,d.box.species,'box '+(selBox.i+1),true,d.box.count); drawBoxes();}catch(e){}});
 async function loadPickerSpecies(){if(SPP)return; SPP=true;
   try{const d=await (await fetch('/api/labels/species')).json();
     $('#spplist').innerHTML=(d.species||[]).map(n=>'<option value="'+esc(n)+'">').join('');}catch(e){SPP=false;}}

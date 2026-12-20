@@ -11,7 +11,9 @@ from contextlib import closing
 
 from camera_mcp.boxtags import best_frame, box_tags
 from camera_mcp.config import find_camera
-from camera_mcp.history.base import HistoryError, _gated, _has_column, _named_as, _tables, parse_when, visit_roi
+from camera_mcp.history.base import (
+    HistoryError, _gated, _has_column, _named_as, _tables, at_once, parse_when, visit_roi,
+)
 from camera_mcp.taxa import judge_name
 
 
@@ -72,6 +74,7 @@ class TagQueries:
             sup = "v.suppressed" if _gated(db) else "NULL"
             night = "v.night" if _has_column(db, "night") else "NULL"
             roi = "v.roi" if _has_column(db, "roi") else "NULL"
+            counted = "v.counted" if _has_column(db, "counted") else "NULL"
             rows = db.execute(f"""
                 WITH vs AS (SELECT v.id FROM visits v {join} WHERE {where} ORDER BY v.started_at DESC LIMIT ?),
                 b AS (SELECT f.visit_id AS vid, json_extract(je.value, '$.conf') AS c,
@@ -81,7 +84,7 @@ class TagQueries:
                 best AS (SELECT vid, x, y, w, h, max(c) AS c FROM b GROUP BY vid),  -- bare columns: the max(c) row
                 spread AS (SELECT vid, max(x + w / 2) - min(x + w / 2) AS sx, max(y + h / 2) - min(y + h / 2) AS sy
                            FROM b GROUP BY vid)
-                SELECT v.id, v.label, v.grp, v.started_at, v.frames, v.max_count, v.clip, v.thumbnail,
+                SELECT v.id, v.label, v.grp, v.started_at, v.frames, v.max_count, {counted} AS counted, v.clip, v.thumbnail,
                        {sup} AS suppressed, {verdict} AS verdict, {night} AS night, {roi} AS roi,
                        best.x + best.w / 2 AS cx, best.y + best.h / 2 AS cy, best.w AS bw, best.h AS bh,
                        spread.sx, spread.sy
@@ -92,7 +95,7 @@ class TagQueries:
             "camera": cam.name, "from": self._local(self._iso(t0)), "to": self._local(self._iso(t1)),
             "visits": [{
                 "id": r["id"], "camera": cam.name, "label": r["label"], "group": r["grp"],
-                "started": self._local(r["started_at"]), "frames": r["frames"], "max_at_once": r["max_count"],
+                "started": self._local(r["started_at"]), "frames": r["frames"], "max_at_once": at_once(r),
                 "clip": r["clip"], "has_thumbnail": r["thumbnail"] is not None,
                 "suppressed": r["suppressed"], "verdict": r["verdict"],
                 "night": None if r["night"] in (None, -1) else bool(r["night"]),  # under infrared; None: unknown
@@ -146,6 +149,36 @@ class TagQueries:
             else:
                 on = set(ids)
         return [i for i in ids if i in on and i not in tagged]
+
+    def several_boxes(self, camera: str | None = None, limit: int = 1000) -> list[dict]:
+        """Boxes the owner tagged as holding several animals, newest first: each with its visit, camera,
+        frame, box index and box (fractions of the analysis frame, as visit_boxes gives them), species
+        and count. For splitting such boxes later, and for counting how often the detector does this."""
+        with closing(self._db()) as db:
+            if "box_labels" not in _tables(db) or "count" not in {r[1] for r in db.execute("PRAGMA table_info(box_labels)")}:
+                return []
+            q = ("SELECT b.visit_id, b.frame_ts, b.box, b.verdict, b.species, b.count, v.camera, v.started_at, f.boxes"
+                 " FROM box_labels b JOIN visits v ON v.id = b.visit_id"
+                 " LEFT JOIN visit_frames f ON f.visit_id = b.visit_id AND f.ts = b.frame_ts WHERE b.count > 1")
+            params: list = []
+            if camera:
+                cam = find_camera(self.cameras, camera)
+                if cam is None:
+                    raise HistoryError(f"unknown camera {camera!r}; known: {', '.join(sorted(self.cameras))}")
+                q += " AND v.camera = ?"
+                params.append(cam.name)
+            rows = db.execute(q + " ORDER BY v.started_at DESC, b.frame_ts, b.box LIMIT ?",
+                              (*params, max(1, min(limit, 10000)))).fetchall()
+        out = []
+        for r in rows:
+            try:
+                bbox = json.loads(r["boxes"] or "[]")[r["box"]].get("bbox")
+            except (ValueError, IndexError, AttributeError):
+                bbox = None
+            out.append({"visit": r["visit_id"], "camera": r["camera"], "started": self._local(r["started_at"]),
+                        "frame_ts": r["frame_ts"], "box": r["box"], "bbox": bbox, "verdict": r["verdict"],
+                        "species": r["species"], "count": r["count"]})
+        return out
 
     def needs_box_tags(self, camera: str | None = None, limit: int = 500) -> list[int]:
         """Visits tagged real whose still (best frame) shows a box with no tag of its own or
