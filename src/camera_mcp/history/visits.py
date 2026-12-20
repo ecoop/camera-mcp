@@ -205,7 +205,7 @@ class VisitQueries:
         observed = [r["grp"] for r in rows]
         seen = set(observed)
         unions = [u for u, members in UNIONS.items() if seen.intersection(members)]
-        return unions + observed
+        return unions + [g for g in observed if g not in unions]  # "songbirds" is a union and a group: once
 
     def monitor_status(self) -> list[dict]:
         now = time.time()

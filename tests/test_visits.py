@@ -46,7 +46,7 @@ def test_parse_prediction():
 
 
 @pytest.mark.parametrize("taxonomy, group", [
-    (CROW, "crows"), (JAY, "jays"), (FINCH, "songbirds"), ("aves;columbiformes;columbidae;zenaida;macroura", "doves/pigeons"),
+    (CROW, "crows"), (JAY, "jays"), (FINCH, "finches"), ("aves;passeriformes;tyrannidae;sayornis;nigricans", "songbirds"), ("aves;columbiformes;columbidae;zenaida;macroura", "doves/pigeons"),
     (CAT, "cat"), ("mammalia;rodentia;muridae;rattus;norvegicus", "rat"), ("mammalia;rodentia;sciuridae;sciurus;griseus", "squirrel"),
     ("mammalia;carnivora;canidae;canis;familiaris", "dog"), ("mammalia;carnivora;canidae;canis;latrans", "coyote"),
     ("aves;;;;", None), ("reptilia;squamata;;;", None),
@@ -81,7 +81,9 @@ def test_visit_keys():
 def test_expand_taxon():
     assert set(expand_taxon("night-critters")) == {"mammalia;carnivora;procyonidae", "mammalia;carnivora;mephitidae",
                                                    "mammalia;didelphimorphia"}
-    assert expand_taxon("bird") == ["aves"] and expand_taxon("songbirds") == ["aves;passeriformes"]
+    assert expand_taxon("bird") == ["aves"] and expand_taxon("finches") == ["aves;passeriformes;fringillidae"]
+    songbirds = expand_taxon("songbirds")  # the union: every subgroup and the catch-all
+    assert "aves;passeriformes" in songbirds and "aves;passeriformes;fringillidae" in songbirds
 
 
 # ---- visit tracker --------------------------------------------------------------------
