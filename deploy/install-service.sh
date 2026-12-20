@@ -11,6 +11,7 @@ set -euo pipefail
 
 LABEL="${CAMERA_MCP_LABEL:-camera-mcp}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$REPO/deploy/launchd.sh"
 DATA="${CAMERA_MCP_DATA:-$REPO/data}"
 PLIST="${CAMERA_MCP_PLIST_DIR:-$HOME/Library/LaunchAgents}/$LABEL.plist"
 TEMPLATE="$REPO/deploy/camera-monitor.plist.template"
@@ -43,9 +44,8 @@ mkdir -p "$DATA" "$(dirname "$PLIST")"
 render > "$PLIST"
 plutil -lint "$PLIST" >/dev/null
 
-# Reload cleanly whether or not it is already loaded.
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+# Reload cleanly whether or not it is already loaded (waits out launchd; see deploy/launchd.sh).
+reload_agent "$LABEL" "$PLIST"
 launchctl enable "gui/$(id -u)/$LABEL"
 echo "installed and started $LABEL"
 echo "  logs:   tail -f $DATA/monitor.log"

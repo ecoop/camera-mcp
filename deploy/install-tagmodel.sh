@@ -11,6 +11,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$REPO/deploy/launchd.sh"
 DATA="${CAMERA_MCP_DATA:-$REPO/data}"
 TEMPLATE="$REPO/deploy/tagmodel.plist.template"
 LABEL="${CAMERA_MCP_LABEL_PREFIX:-camera-mcp}.tagmodel"
@@ -37,8 +38,7 @@ esac
 mkdir -p "$DATA" "$(dirname "$PLIST")"
 render > "$PLIST"
 plutil -lint "$PLIST" >/dev/null
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+reload_agent "$LABEL" "$PLIST"
 echo "installed $LABEL: camera-tagmodel nightly at $AT (local)"
 echo "  logs: $DATA/tagmodel.log ; decisions: $DATA/tagmodel/nightly.jsonl"
 echo "  run now: launchctl kickstart gui/$(id -u)/$LABEL"

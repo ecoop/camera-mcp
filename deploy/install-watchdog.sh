@@ -11,6 +11,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$REPO/deploy/launchd.sh"
 DATA="${CAMERA_MCP_DATA:-$REPO/data}"
 TEMPLATE="$REPO/deploy/watchdog.plist.template"
 PREFIX="${CAMERA_MCP_LABEL_PREFIX:-camera-mcp}"
@@ -44,8 +45,7 @@ for job in "${JOBS[@]}"; do
     mkdir -p "$DATA" "$PLIST_DIR"
     render "$label" "$check" "$schedule" > "$plist"
     plutil -lint "$plist" >/dev/null
-    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$plist"
+    reload_agent "$label" "$plist"
     echo "installed $label: camera-watchdog $check"
 done
 [ -n "${1:-}" ] || echo "  logs: $DATA/health.log ; try: $REPO/.venv/bin/camera-watchdog offline --dry-run"

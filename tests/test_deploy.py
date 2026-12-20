@@ -104,3 +104,53 @@ def test_web_agent_is_told_the_monitors_label(tmp_path):
         assert "@@" not in out.stdout
         plist = plistlib.loads(out.stdout.encode())
         assert plist["EnvironmentVariables"]["CAMERA_MCP_LABEL"] == want
+
+
+def _fake_launchctl(tmp_path, bootstrap_fails: int):
+    """A launchctl that logs its calls, says the job is gone after bootout, and fails the first
+    `bootstrap_fails` bootstraps the way launchd does mid-teardown ("Bootstrap failed: 5")."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "launchctl").write_text(f"""#!/bin/bash
+echo "$*" >> "{tmp_path}/calls"
+case "$1" in
+  print) [ -f "{tmp_path}/loaded" ] && exit 0 || exit 113 ;;
+  bootout) rm -f "{tmp_path}/loaded"; exit 0 ;;
+  bootstrap)
+    n=$(grep -c '^bootstrap' "{tmp_path}/calls")
+    if [ "$n" -le {bootstrap_fails} ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+    touch "{tmp_path}/loaded"; exit 0 ;;
+esac
+""")
+    (bin_dir / "launchctl").chmod(0o755)
+    return bin_dir
+
+
+def _reload(tmp_path, bootstrap_fails):
+    bin_dir = _fake_launchctl(tmp_path, bootstrap_fails)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "LAUNCHD_RETRY_SECONDS": "0"}
+    script = f'. "{REPO}/deploy/launchd.sh"; reload_agent test.agent /tmp/test.plist'
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
+    return out, (tmp_path / "calls").read_text().splitlines()
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_reload_retries_a_bootstrap_that_launchd_refuses_mid_teardown(tmp_path):
+    out, calls = _reload(tmp_path, bootstrap_fails=2)
+    assert out.returncode == 0
+    assert [c.split()[0] for c in calls].count("bootstrap") == 3 and (tmp_path / "loaded").exists()
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_reload_fails_loudly_when_the_agent_never_loads(tmp_path):
+    out, calls = _reload(tmp_path, bootstrap_fails=99)
+    assert out.returncode == 1 and "could not load test.agent" in out.stderr
+    assert [c.split()[0] for c in calls].count("bootstrap") == 5
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_every_install_script_reloads_through_the_shared_helper():
+    for script in sorted((REPO / "deploy").glob("install-*.sh")):
+        text = script.read_text()
+        assert 'launchctl bootstrap' not in text, script.name  # only deploy/launchd.sh bootstraps
+        assert 'reload_agent ' in text, script.name

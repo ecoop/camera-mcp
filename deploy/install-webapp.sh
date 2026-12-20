@@ -12,6 +12,7 @@ set -euo pipefail
 LABEL="${CAMERA_MCP_WEB_LABEL:-camera-mcp.web}"
 MONITOR_LABEL="${CAMERA_MCP_LABEL:-camera-mcp}"  # the monitor's label (install-service.sh); "apply & reload" restarts it
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$REPO/deploy/launchd.sh"
 DATA="${CAMERA_MCP_DATA:-$REPO/data}"
 PLIST="${CAMERA_MCP_PLIST_DIR:-$HOME/Library/LaunchAgents}/$LABEL.plist"
 TEMPLATE="$REPO/deploy/webapp.plist.template"
@@ -43,8 +44,7 @@ esac
 mkdir -p "$DATA" "$(dirname "$PLIST")"
 render > "$PLIST"
 plutil -lint "$PLIST" >/dev/null
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+reload_agent "$LABEL" "$PLIST"
 launchctl enable "gui/$(id -u)/$LABEL"
 echo "installed and started $LABEL on $HOST:$PORT"
 echo "  open:   http://<studio-ip>:$PORT  (allow Python through the macOS firewall on first run)"
