@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-20_
+_Last updated: 2026-12-21_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -398,6 +398,12 @@ smaller; a cat on a fence boxed 0.04–0.21) and skip `squirrel, rodent`, which 
 at the same sizes as a cat but are usually labelled right. Areas are opt-in, per camera, and need
 the same mail settings and `SMS_ALERT_TO`. In `zones.json` they're under `alert`:
 `{"rect" | "poly", "name", "min_size", "skip": [...]}`.
+
+Every alert links the visit its box was filed in, and that visit stays shown: the unnamed-visit
+gate and the tag model never hide a visit that set off an alert (an exclusion zone still does). A
+box SpeciesNet only calls "animal" (or plain "bird") joins a named visit only when it's near where
+that animal was last seen; far from any (a cat on a tree while a songbird is at the feeder), it
+gets a visit of its own, so the alert and the feed agree.
 
 `SMS_ALERT_TO` can be a plain email address, and that's the reliable choice: several carriers have
 shut their email-to-text gateways (AT&T's `txt.att.net` no longer delivers). An alert email has the

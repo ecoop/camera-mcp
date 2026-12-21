@@ -523,9 +523,11 @@ class CameraWorker:
         s = self.camera.settings_at(datetime.fromtimestamp(visit.start, self.tz))  # the rules when it arrived
         boxes = [d.box for _, dets in visit.log for d in dets]
         heads = getattr(getattr(getattr(self, "analyzer", None), "detector", None), "heads", None)  # live tag model (#206)
+        # an exclusion zone (the owner's) always hides; the gate and the tag model never hide a visit
+        # that set off an alert, so the alert's visit can always be found
         visit.suppressed = (in_zones(visit.key, boxes, self.camera.exclude, self.camera.roi)
-                            or judge(visit.key, boxes, GateRules.of(s))
-                            or (heads.judge(visit.log) if heads is not None else None))
+                            or (None if visit.alerted else judge(visit.key, boxes, GateRules.of(s)))
+                            or (heads.judge(visit.log) if heads is not None and not visit.alerted else None))
         log.info("%s: %s visit ended: %s (%.0f%% of votes), %.0fs, up to %d at once%s", self.camera.name,
                  visit.key, label.name, label.score * 100, visit.last_seen - visit.start, visit.max_count,
                  f"; hidden ({visit.suppressed})" if visit.suppressed else "")
@@ -911,6 +913,7 @@ class Analyzer:
                 before = set(worker.tracker.open)
                 closed = worker.tracker.feed(t, detections, frame)
                 still_open = dict(worker.tracker.open)
+                placed = dict(worker.tracker.placed)
             if any(visit.best_t == t for visit in still_open.values()):  # a new best: keep this exact frame
                 jpeg = encode_still(full)
                 for visit in still_open.values():
@@ -924,20 +927,31 @@ class Analyzer:
                 elif visit.last_seen == t:
                     worker.store.update_open_visit(visit)
             if self.alerter is not None:  # after the visits have rows, so an alert can link to its visit
-                self._alert(worker.camera, t, full, detections, still_open, worker.data_dir)
+                self._alert(worker.camera, t, full, detections, still_open, worker.data_dir, placed)
             for visit in closed:
                 worker._visit_closed(visit)
         return len(proc.stdout) // size  # frames (inferences) run on this segment
 
     def _alert(self, camera: Camera, t: float, full: np.ndarray, detections, still_open: dict,
-               data_dir: Path | None = None) -> None:
+               data_dir: Path | None = None, placed: dict | None = None) -> None:
         """Real-time alerts for this frame: anything in an alert area, whatever it's labelled, and
         any open visit of a high-priority species. Each carries this frame (a close-up of the box
-        that set it off) and the visit it belongs to; the pictures are made only if it's sent. A sent
-        alert's frame is kept, unboxed (alerts.alert_frame), so its link opens this moment."""
+        that set it off) and the visit it belongs to: the one the tracker filed the box in (`placed`,
+        id(detection) -> visit key; a box's own key if missing). The pictures are made only if it's
+        sent. A sent alert's frame is kept, unboxed (alerts.alert_frame), so its link opens this
+        moment, and its visit is marked `alerted`, so it stays shown."""
+        placed = placed or {}
+
+        def key_of(d):
+            return placed.get(id(d), d.key)
+
         def ids(key):
             visit = still_open.get(key)
             return visit.db_id if visit is not None else None
+
+        def mark(key, sent):
+            if sent and key in still_open:
+                still_open[key].alerted = True
 
         def photo(box, visit):
             if data_dir is not None and visit is not None:
@@ -952,14 +966,15 @@ class Analyzer:
             return alert_photo(full, box)
 
         for area, d in alert_hits(camera, detections):
-            box, vid = frame_box(camera, d.box), ids(d.key)
-            self.alerter.maybe_area_alert(camera.name, area.name, d.label.name, t,
-                                          photo=lambda b=box, v=vid: photo(b, v), visit=vid)
+            key = key_of(d)
+            box, vid = frame_box(camera, d.box), ids(key)
+            mark(key, self.alerter.maybe_area_alert(camera.name, area.name, d.label.name, t,
+                                                    photo=lambda b=box, v=vid: photo(b, v), visit=vid))
         for key in sorted(still_open):  # the species alert: its biggest box in this frame, if any
-            mine = [d for d in detections if d.key == key]
+            mine = [d for d in detections if key_of(d) == key]
             box = frame_box(camera, max(mine, key=lambda d: d.box.w * d.box.h).box) if mine else None
             vid = ids(key)
-            self.alerter.maybe_alert(camera.name, key, t, photo=lambda b=box, v=vid: photo(b, v), visit=vid)
+            mark(key, self.alerter.maybe_alert(camera.name, key, t, photo=lambda b=box, v=vid: photo(b, v), visit=vid))
 
 
 def backfill_night(store: Store, data_dir: Path, stop: threading.Event | None = None) -> int:

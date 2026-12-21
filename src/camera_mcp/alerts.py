@@ -64,15 +64,17 @@ class Alerter:
         return bool(self.settings and self.recipient)
 
     def maybe_alert(self, camera: str, species: str, t: float, photo: Photo | None = None,
-                    visit: int | None = None) -> None:
+                    visit: int | None = None) -> bool:
+        """Alert on a high-priority species; whether it went out (not off, nor in its cooldown)."""
         if species in self.species:
-            self._send(species, f"{species} at {camera}, {self._when(t)}", camera, t, photo, visit)
+            return self._send(species, f"{species} at {camera}, {self._when(t)}", camera, t, photo, visit)
+        return False
 
     def maybe_area_alert(self, camera: str, area: str, label: str, t: float, photo: Photo | None = None,
-                         visit: int | None = None) -> None:
+                         visit: int | None = None) -> bool:
         """Something labelled `label` in the camera's alert area `area` (the label may well be wrong;
-        it's in the text so the reader can judge)."""
-        self._send(("area", camera, area), f"{area}: {label} at {camera}, {self._when(t)}", camera, t, photo, visit)
+        it's in the text so the reader can judge). Whether it went out (not off, nor in its cooldown)."""
+        return self._send(("area", camera, area), f"{area}: {label} at {camera}, {self._when(t)}", camera, t, photo, visit)
 
     def _local(self, t: float) -> datetime:
         return datetime.fromtimestamp(t, timezone.utc).astimezone(self.tz)
@@ -80,12 +82,13 @@ class Alerter:
     def _when(self, t: float) -> str:
         return self._local(t).strftime("%-I:%M%p").lower()
 
-    def _send(self, key, body: str, camera: str, t: float, photo: Photo | None, visit: int | None) -> None:
+    def _send(self, key, body: str, camera: str, t: float, photo: Photo | None, visit: int | None) -> bool:
+        """Send it unless alerts are off or this key is in its cooldown; True if it was attempted."""
         if not self.active:
-            return
+            return False
         now = time.time()
         if now - self._last.get(key, 0.0) < self.COOLDOWN:
-            return
+            return False
         self._last[key] = now
         try:
             close = full = None
@@ -115,3 +118,4 @@ class Alerter:
                     log.warning("alert send failed (%s): %s", body, e)
         except Exception:  # never let an alert crash analysis
             log.exception("alert error for %s", body)
+        return True
