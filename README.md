@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-21_
+_Last updated: 2026-12-23_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -266,6 +266,12 @@ against the camera's own history first (read-only):
 ```bash
 .venv/bin/camera-backtest --since 7d --camera east_fence --min-conf 0.3 --min-travel 0.5
 ```
+
+People get one rule of their own. The detector also boxes fruit (oranges on a tree, say) as a
+"person", and the classifier never sees those boxes, so `person_min_conf` hides a "person" visit
+whose best box stays below that confidence. Real people usually box far higher. It is off (0) by
+default and can be set inside a `when:` block. Try it the same way:
+`camera-backtest --camera backyard --person-min-conf 0.5`.
 
 To check the gate by eye, pick species "animal" and tick **+ hidden** on the dashboard: hidden
 visits show a badge with the reason. Open one and mark it real or false; the viewer moves on to

@@ -333,3 +333,55 @@ def test_max_size_parses_round_trips_and_must_be_above_min_size(tmp_path):
         zones.write_text(json.dumps({"cameras": {"west_alley": {"exclude": [{"rect": [0.1, 0.1, 0.1, 0.1], **bad}]}}}))
         with pytest.raises(ConfigError, match="max_size"):
             load_cameras(cfg, require_login=False, zones=zones)
+
+
+# ---- people: a confidence floor of their own (oranges boxed as a "person") ------------------
+
+ORANGE = [Box(0.39, 0.51, 0.08, 0.06, c) for c in (0.22, 0.38, 0.31)]  # still, never confident
+WALKER = [Box(0.10 + 0.1 * i, 0.30, 0.10, 0.40, c) for i, c in enumerate((0.45, 0.93, 0.88))]
+
+
+def test_person_floor_hides_low_confidence_people_only():
+    floor = GateRules(person_min_conf=0.5)
+    assert floor.active
+    assert judge("person", ORANGE, floor) == "low_conf"
+    assert judge("person", WALKER, floor) is None  # one confident box keeps it
+    assert judge("person", [Box(0.4, 0.3, 0.1, 0.4, 0.9)] * 6, floor) is None  # standing still: still a person
+    assert judge("animal", swaying(conf=0.21), floor) is None  # the unnamed rules stay off
+    assert judge("person", ORANGE, RULES) is None  # the unnamed rules don't touch people
+
+
+def test_person_floor_parses_per_camera_and_per_period(tmp_path):
+    from datetime import datetime
+    cfg = tmp_path / "cameras.yaml"
+    cfg.write_text("cameras:\n  - name: yard\n    source: a.mp4\n    person_min_conf: 0.3\n"
+                   "    when:\n      - {hours: \"08:00-16:00\", tile_rows: 2, tile_cols: 2, person_min_conf: 0.5}\n")
+    cam = load_cameras(cfg, require_login=False)["yard"]
+    assert GateRules.of(cam.monitor).person_min_conf == 0.3
+    noon = cam.settings_at(datetime(2026, 12, 23, 12, 0))
+    assert GateRules.of(noon).person_min_conf == 0.5
+
+
+def test_monitor_hides_an_orange_person_visit(monkeypatch):
+    from camera_mcp.monitor import CameraWorker
+    cam = Camera("yard", "x", monitor=MonitorSettings(person_min_conf=0.5))
+    worker = SimpleNamespace(camera=cam, tz=timezone.utc, lock=threading.Lock(), pending_visits=[])
+    person = ("person", "")
+    orange, walker = _visit("yard", "person", ORANGE, person), _visit("yard", "person", WALKER, person)
+    for v in (orange, walker):
+        CameraWorker._visit_closed(worker, v)
+    assert (orange.suppressed, walker.suppressed) == ("low_conf", None)
+
+
+def test_backtest_counts_people_the_floor_would_hide(tmp_path, capsys):
+    data = tmp_path / "data"
+    store = Store(data / "monitor.db")
+    person = ("person", "")
+    orange_id = store.add_visit(_visit("yard", "person", ORANGE, person), model="m", thumbnail=None, clip=None)
+    store.add_visit(_visit("yard", "person", WALKER, person), model="m", thumbnail=None, clip=None)
+    store.set_visit_label(orange_id, "false")
+    store.close()
+    out = backtest(data / "monitor.db", GateRules(person_min_conf=0.5), iso(NOW - 7200))["yard"]
+    assert (out["person"], out["person_hidden"], out["person_false"], out["person_real"]) == (2, 1, 1, 0)
+    main(["--data-dir", str(data), "--since", "2h", "--person-min-conf", "0.5"])
+    assert "person_min_conf=0.5" in capsys.readouterr().out

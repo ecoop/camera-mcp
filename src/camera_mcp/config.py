@@ -76,6 +76,7 @@ class MonitorSettings:
     unnamed_min_conf: float = 0.0  # hide it if its best box is below this detector confidence
     unnamed_min_travel: float = 0.0  # hide it if its boxes moved less than this many box sizes (swaying leaves)...
     unnamed_travel_conf: float = 0.5  # ...unless its best box reached this confidence
+    person_min_conf: float = 0.0  # hide a "person" visit whose best box is below this confidence (fruit, 0: off)
     save_people_images: bool = True  # keep a thumbnail and clip for person visits
     detect_vehicles: bool = False  # log vehicles (for a driveway camera); elsewhere they're false alarms
     training_capture: bool = False  # keep a clip of every motion window, animal or not (training data)
@@ -283,7 +284,8 @@ def _active(raw: dict, where: str) -> str:
     return spec
 
 
-SCHEDULE_KEYS = {"tile_rows", "tile_cols", "detect_every_seconds", "analysis_width", "priority"}  # a `when:` may override these
+SCHEDULE_KEYS = {"tile_rows", "tile_cols", "detect_every_seconds", "analysis_width", "priority",
+                 "person_min_conf"}  # a `when:` may override these (fruit boxes as people more when tiled)
 
 
 def _schedule(raw: dict, where: str) -> tuple[tuple[int, int, dict], ...]:
