@@ -14,6 +14,11 @@ A closed visit keyed "animal" that fails a rule is *suppressed*, not deleted: it
 the reason, hidden from history answers by default, and still there to review and label. Visits
 with a name are never touched. Every rule is off (0) until a camera sets it.
 
+People get one rule of their own: MegaDetector boxes fruit and the like as a "person" too, and
+SpeciesNet never sees those boxes, so `person_min_conf` hides a "person" visit whose best box
+stays below it (a real person boxes far higher). Travel isn't used for people: one standing still
+is still a person.
+
 The backtest (`camera-backtest`) replays the rules over the stored log, read-only, so a
 camera's thresholds can be chosen from its own history before they're switched on.
 """
@@ -37,6 +42,7 @@ from camera_mcp.times import iso, parse_when
 from camera_mcp.visits import Box
 
 GATED = "animal"  # the visit key the gate judges: a detection the classifier couldn't name
+PERSON = "person"  # judged on confidence alone (person_min_conf)
 NAMED_EXCLUDE = ("person", "mammal", "bird", "vehicle", "animal")  # labels that aren't a real name
 
 
@@ -45,15 +51,17 @@ class GateRules:
     min_conf: float = 0.0  # suppress if the visit's best box is below this confidence (0: off)
     min_travel: float = 0.0  # suppress if its boxes travel less than this many box sizes (0: off)...
     travel_conf: float = 0.5  # ...and its best box is below this confidence (a confident box is kept)
+    person_min_conf: float = 0.0  # suppress a "person" visit if its best box is below this (0: off)
 
     @classmethod
     def of(cls, settings) -> GateRules:
         """The rules in a camera's MonitorSettings."""
-        return cls(settings.unnamed_min_conf, settings.unnamed_min_travel, settings.unnamed_travel_conf)
+        return cls(settings.unnamed_min_conf, settings.unnamed_min_travel, settings.unnamed_travel_conf,
+                   settings.person_min_conf)
 
     @property
     def active(self) -> bool:
-        return bool(self.min_conf or self.min_travel)
+        return bool(self.min_conf or self.min_travel or self.person_min_conf)
 
 
 def travel(boxes: list[Box]) -> float | None:
@@ -70,7 +78,11 @@ def travel(boxes: list[Box]) -> float | None:
 def judge(key: str, boxes: list[Box], rules: GateRules) -> str | None:
     """Why a closed visit should be suppressed ("low_conf" or "stationary"), or None to keep it.
     `boxes` are all of the visit's detector boxes, every frame."""
-    if key != GATED or not rules.active or not boxes:
+    if not boxes:
+        return None
+    if key == PERSON:
+        return "low_conf" if rules.person_min_conf and max(b.conf for b in boxes) < rules.person_min_conf else None
+    if key != GATED or not rules.active:
         return None
     peak = max(b.conf for b in boxes)
     if rules.min_conf and peak < rules.min_conf:
@@ -133,8 +145,15 @@ def backtest(db_path: Path, rules: GateRules, since: str, cameras: list[str] | N
     out: dict[str, dict] = {}
     for _vid, cam, key, named, verdict, boxes in rows:
         c = out.setdefault(cam, {"unnamed": 0, "suppressed": 0, "low_conf": 0, "stationary": 0,
-                                 "named": 0, "named_hit": 0, "labelled_false": 0, "labelled_real": 0})
-        if key == GATED:
+                                 "named": 0, "named_hit": 0, "labelled_false": 0, "labelled_real": 0,
+                                 "person": 0, "person_hidden": 0, "person_false": 0, "person_real": 0})
+        if key == PERSON:
+            c["person"] += 1
+            if judge(key, boxes, rules):
+                c["person_hidden"] += 1
+                c["person_false"] += verdict == "false"
+                c["person_real"] += verdict == "real"  # a real person the rule would hide
+        elif key == GATED:
             c["unnamed"] += 1
             if reason := judge(key, boxes, rules):
                 c["suppressed"] += 1
@@ -159,10 +178,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--min-conf", type=float, default=0.0, help="unnamed_min_conf to try (0: off)")
     parser.add_argument("--min-travel", type=float, default=0.0, help="unnamed_min_travel to try (0: off)")
     parser.add_argument("--travel-conf", type=float, default=0.5, help="unnamed_travel_conf to try")
+    parser.add_argument("--person-min-conf", type=float, default=0.0, help="person_min_conf to try (0: off)")
     args = parser.parse_args(argv)
-    rules = GateRules(args.min_conf, args.min_travel, args.travel_conf)
+    rules = GateRules(args.min_conf, args.min_travel, args.travel_conf, args.person_min_conf)
     if not rules.active:
-        parser.error("set --min-conf and/or --min-travel: with neither, the gate suppresses nothing")
+        parser.error("set --min-conf, --min-travel and/or --person-min-conf: with none, the gate suppresses nothing")
     db = args.data_dir / "monitor.db"
     if not db.exists():
         parser.error(f"no visit log at {db}")
@@ -171,7 +191,7 @@ def main(argv: list[str] | None = None) -> None:
     head = (f"{'camera':12} {'unnamed':>7} {'hidden':>7} {'%':>4} {'low_conf':>8} {'still':>6}"
             f" | {'named':>5} {'hit':>4} | {'lbl_false':>9} {'lbl_real':>8}")
     print(f"rules: min_conf={rules.min_conf} min_travel={rules.min_travel} travel_conf={rules.travel_conf}"
-          f"  since {args.since}")
+          f" person_min_conf={rules.person_min_conf}  since {args.since}")
     print(head)
     print("-" * len(head))
     for cam, c in sorted(result.items()):
@@ -180,6 +200,11 @@ def main(argv: list[str] | None = None) -> None:
               f" | {c['named']:5} {c['named_hit']:4} | {c['labelled_false']:9} {c['labelled_real']:8}")
     print("\nhit: named visits the same rules would have hidden (stand-in for real animals lost).\n"
           "lbl_real: hidden visits a human labelled real — each one is a miss; label more to trust the rules.")
+    if rules.person_min_conf:
+        print(f"\n{'camera':12} {'person':>6} {'hidden':>7} | {'lbl_false':>9} {'lbl_real':>8}")
+        for cam, c in sorted(result.items()):
+            if c["person"]:
+                print(f"{cam:12} {c['person']:6} {c['person_hidden']:7} | {c['person_false']:9} {c['person_real']:8}")
 
 
 if __name__ == "__main__":
