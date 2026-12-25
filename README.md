@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-23_
+_Last updated: 2026-12-24_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -219,7 +219,7 @@ order.
 
 The visit viewer's one-click names are the ones you tag most on that camera. To offer a name before
 you've used it much (an owl you're waiting for), add it under `site:` with `quick_species: [owl]`:
-it follows the learned ones on every camera. A singular name counts as its group, so the tag model
+it follows the learned ones on every camera, and never takes one of their six places. A singular name counts as its group, so the tag model
 learns a visit tagged "owl" as owls.
 
 The time filter takes "last 2h" … "30 days", or **from–to…** for a range between two local times

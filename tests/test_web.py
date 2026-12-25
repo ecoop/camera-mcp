@@ -133,6 +133,30 @@ def test_quick_species_are_one_click_on_every_camera(tmp_path):
         assert _named_as(db, "Owls")[0] == "owls"
 
 
+
+def test_a_pinned_name_does_not_take_a_learned_slot(tmp_path):
+    import time
+    from camera_mcp.store import Store
+    from camera_mcp.visits import Visit
+    from camera_mcp.web import build_app
+    store = Store(tmp_path / "monitor.db")
+    now = time.time()
+    names = ["Juncos", "cat", "rat", "squirrel", "songbirds", "jays", "person"]  # 7 learned; one pinned
+    for name in names:
+        for _ in range(2):
+            vis = Visit("backyard", "animal", start=now - 600, last_seen=now - 300, frames=5)
+            vis.votes[("animal", "")] = 1.0
+            vid = store.add_visit(vis, model="m", thumbnail=None, clip=None)
+            store.set_visit_label(vid, "wrong_species", species=name)
+    store.close()
+    p = tmp_path / "pin.yaml"
+    p.write_text("site:\n  quick_species: [owl, juncos]\n"
+                 "cameras:\n  - {name: backyard, source: b.mp4}\n")
+    cams = load_cameras(str(p), require_login=False)
+    c = starlette_testclient.TestClient(build_app(cams, tmp_path, load_site(str(p))))
+    quick = c.get("/api/labels/species?camera=backyard").json()["quick"]
+    assert quick[:6] == sorted(names[1:]) and quick[6:] == ["owl", "juncos"]  # all six still there; Juncos once
+
 def test_derived_species_resolve_as_valid_taxa(tmp_path):
     from camera_mcp.history import History
     from camera_mcp.taxa import expand_taxon
