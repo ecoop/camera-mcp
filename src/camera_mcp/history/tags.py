@@ -27,6 +27,24 @@ def _placed(r, rx: float, ry: float, rw: float, rh: float) -> dict:
 class TagQueries:
     """History's tags queries (a mixin over LogReader)."""
 
+    def alerts_sent(self, since: str) -> list[dict]:
+        """The real-time alerts sent since `since` (UTC ISO), newest first, each with what its visit
+        was tagged as: `verdict` (real, false, wrong_species or None) and `tagged` (the species the
+        tag gave, else the visit's group when tagged real). [] before the monitor recorded any."""
+        with closing(self._db()) as db:
+            if "alerts_sent" not in _tables(db):
+                return []
+            labels = "visit_labels" in _tables(db)
+            rows = db.execute(
+                "SELECT a.at, a.camera, a.kind, a.name, a.label, a.visit_id, v.grp"
+                + (", l.verdict, l.species" if labels else ", NULL verdict, NULL species")
+                + " FROM alerts_sent a LEFT JOIN visits v ON v.id = a.visit_id"
+                + (" LEFT JOIN visit_labels l ON l.visit_id = a.visit_id" if labels else "")
+                + " WHERE a.at >= ? ORDER BY a.at DESC", (since,)).fetchall()
+        return [{"at": r["at"], "camera": r["camera"], "kind": r["kind"], "name": r["name"], "label": r["label"],
+                 "visit": r["visit_id"], "verdict": r["verdict"],
+                 "tagged": r["species"] or (r["grp"] if r["verdict"] == "real" else None)} for r in rows]
+
     def tagged_species(self, camera: str | None = None, min_count: int = 1) -> list[str]:
         """Species named in tags so far (visit or box), most used first: the picker's first suggestions.
         With `camera`, only tags on that camera's visits (its quick picks); `min_count` drops names

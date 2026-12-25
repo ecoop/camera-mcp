@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-24_
+_Last updated: 2026-12-25_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -403,7 +403,14 @@ Each area then stays quiet for 5 minutes. New areas start at min size 0.06 (most
 smaller; a cat on a fence boxed 0.04–0.21) and skip `squirrel, rodent`, which sit in the same places
 at the same sizes as a cat but are usually labelled right. Areas are opt-in, per camera, and need
 the same mail settings and `SMS_ALERT_TO`. In `zones.json` they're under `alert`:
-`{"rect" | "poly", "name", "min_size", "skip": [...]}`.
+`{"rect" | "poly", "name", "min_size", "skip": [...], "off": true}`.
+
+**The Alerts page** (`/alerts`) lists every alert, species and area, with how many it sent in the
+last 14 days and what you tagged those visits as (`64 sent · cat 6, doves/pigeons 5, false 3`), so
+you can see which alert is mostly wrong. An alert area can be switched off there: it stays as drawn
+(`"off": true`) and sends nothing until it's switched back on, which restarts the monitor as a zones
+save does. Species alerts are still set in the YAML. The monitor records each alert it sends
+(table `alerts_sent`), so the counts start from when it first ran with this.
 
 Every alert links the visit its box was filed in, and that visit stays shown: the unnamed-visit
 gate and the tag model never hide a visit that set off an alert (an exclusion zone still does). A

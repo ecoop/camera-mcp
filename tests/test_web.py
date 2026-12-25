@@ -1333,3 +1333,55 @@ def test_tagmodel_nightly_endpoint(client, tmp_path):
     assert client.get("/api/tagmodel/nightly?days=x").status_code == 400
     page = client.get("/analytics").text
     assert 'id="tmn"' in page and "loadNightly();" in page and "/api/tagmodel/nightly?days=30" in page
+
+
+def test_alerts_page_counts_what_each_alert_sent_and_switches_an_area_off(tmp_path, no_reload, monkeypatch):
+    import json
+    import time
+    import camera_mcp.web.zones as zones_mod
+    from camera_mcp.store import Store
+    from camera_mcp.visits import Visit
+    from camera_mcp.web import build_app
+    monkeypatch.setattr(zones_mod, "_reload_monitor", lambda: (True, "stubbed"))
+    store = Store(tmp_path / "monitor.db")
+    now = time.time()
+    vids = []
+    for grp in ("animal", "doves/pigeons", "cat"):
+        vis = Visit("alley", grp, start=now - 600, last_seen=now - 300, frames=5)
+        vis.votes[(grp, "")] = 1.0
+        vids.append(store.add_visit(vis, model="m", thumbnail=None, clip=None))
+    store.set_visit_label(vids[0], "wrong_species", species="squirrel")
+    store.set_visit_label(vids[1], "false")
+    store.set_visit_label(vids[2], "real")
+    for v in vids:
+        store.add_alert(now - 500, "alley", "area", "cat on the fence", "animal", v)
+    store.add_alert(now - 500, "alley", "area", "cat on the fence", "animal", vids[2])  # same visit again
+    store.add_alert(now - 30 * 86400, "alley", "area", "cat on the fence", "animal", vids[0])  # too old
+    store.add_alert(now - 400, "backyard", "species", "cat", "domestic cat", vids[2])
+    store.close()
+    shape = [0.1, 0.1, 0.2, 0.2]
+    (tmp_path / "zones.json").write_text(json.dumps({"cameras": {"alley": {"roi": [0.0, 0.0, 1.0, 1.0], "alert": [
+        {"rect": shape, "name": "cat on the fence", "skip": ["squirrel"]},
+        {"rect": shape, "name": "rat on the roof", "skip": []}]}}}))
+    p = tmp_path / "cameras.yaml"
+    p.write_text("site:\n  alert_species: [cat]\n"
+                 "cameras:\n  - {name: backyard, source: b.mp4}\n  - {name: alley, source: a.mp4}\n")
+    cams = load_cameras(str(p), require_login=False, zones=tmp_path / "zones.json")
+    c = starlette_testclient.TestClient(build_app(cams, tmp_path, load_site(str(p))))
+    assert c.get("/alerts").status_code == 200
+    d = {a["name"]: a for a in c.get("/api/alerts").json()["alerts"]}
+    fence = d["cat on the fence"]
+    assert (fence["sent"], fence["visits"], fence["tagged"]) == (4, 3, 3)
+    assert dict(fence["tagged_as"]) == {"squirrel": 1, "false": 1, "cat": 1}
+    assert d["cat"]["kind"] == "species" and d["cat"]["sent"] == 1 and d["cat"]["tagged_as"] == [["cat", 1]]
+    assert d["rat on the roof"]["sent"] == 0 and d["rat on the roof"]["off"] is False
+
+    r = c.post("/api/alerts/area/alley/rat on the roof", json={"off": True})
+    assert r.status_code == 200 and r.json()["reloaded"]
+    saved = json.loads((tmp_path / "zones.json").read_text())["cameras"]["alley"]
+    assert saved["roi"] == [0.0, 0.0, 1.0, 1.0]  # the rest of the camera's zones untouched
+    assert [(a["name"], a.get("off", False), a["rect"]) for a in saved["alert"]] == [
+        ("cat on the fence", False, shape), ("rat on the roof", True, shape)]  # kept as drawn
+    assert c.get("/api/zones").json()["cameras"][1]["alert"][1]["off"] is True  # the zone editor sees it
+    assert c.post("/api/alerts/area/alley/nope", json={"off": True}).status_code == 404
+    assert c.post("/api/alerts/area/alley/rat on the roof", json={"off": "yes"}).status_code == 400

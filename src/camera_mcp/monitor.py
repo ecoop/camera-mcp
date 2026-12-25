@@ -927,13 +927,13 @@ class Analyzer:
                 elif visit.last_seen == t:
                     worker.store.update_open_visit(visit)
             if self.alerter is not None:  # after the visits have rows, so an alert can link to its visit
-                self._alert(worker.camera, t, full, detections, still_open, worker.data_dir, placed)
+                self._alert(worker.camera, t, full, detections, still_open, worker.data_dir, placed, worker.store)
             for visit in closed:
                 worker._visit_closed(visit)
         return len(proc.stdout) // size  # frames (inferences) run on this segment
 
     def _alert(self, camera: Camera, t: float, full: np.ndarray, detections, still_open: dict,
-               data_dir: Path | None = None, placed: dict | None = None) -> None:
+               data_dir: Path | None = None, placed: dict | None = None, store: Store | None = None) -> None:
         """Real-time alerts for this frame: anything in an alert area, whatever it's labelled, and
         any open visit of a high-priority species. Each carries this frame (a close-up of the box
         that set it off) and the visit it belongs to: the one the tracker filed the box in (`placed`,
@@ -949,9 +949,14 @@ class Analyzer:
             visit = still_open.get(key)
             return visit.db_id if visit is not None else None
 
-        def mark(key, sent):
+        def mark(key, sent, kind, name, label, visit):
             if sent and key in still_open:
                 still_open[key].alerted = True
+            if sent and store is not None:
+                try:
+                    store.add_alert(t, camera.name, kind, name, label, visit)
+                except Exception:  # the record is for the Alerts page; never let it stop analysis
+                    log.exception("couldn't record the alert for visit %s", visit)
 
         def photo(box, visit):
             if data_dir is not None and visit is not None:
@@ -969,12 +974,15 @@ class Analyzer:
             key = key_of(d)
             box, vid = frame_box(camera, d.box), ids(key)
             mark(key, self.alerter.maybe_area_alert(camera.name, area.name, d.label.name, t,
-                                                    photo=lambda b=box, v=vid: photo(b, v), visit=vid))
+                                                    photo=lambda b=box, v=vid: photo(b, v), visit=vid),
+                 "area", area.name, d.label.name, vid)
         for key in sorted(still_open):  # the species alert: its biggest box in this frame, if any
             mine = [d for d in detections if key_of(d) == key]
-            box = frame_box(camera, max(mine, key=lambda d: d.box.w * d.box.h).box) if mine else None
+            biggest = max(mine, key=lambda d: d.box.w * d.box.h) if mine else None
+            box = frame_box(camera, biggest.box) if biggest else None
             vid = ids(key)
-            mark(key, self.alerter.maybe_alert(camera.name, key, t, photo=lambda b=box, v=vid: photo(b, v), visit=vid))
+            mark(key, self.alerter.maybe_alert(camera.name, key, t, photo=lambda b=box, v=vid: photo(b, v), visit=vid),
+                 "species", key, biggest.label.name if biggest else key, vid)
 
 
 def backfill_night(store: Store, data_dir: Path, stop: threading.Event | None = None) -> int:
@@ -1094,7 +1102,7 @@ def main(argv: list[str] | None = None) -> None:
             log.info("SpeciesNet isn't installed: watching for motion only")
     site = load_site(args.config)
     monitor = Monitor(chosen, args.data_dir, detector, tz=site.tz())
-    areas = [f"{c.name}: {a.name}" for c in chosen for a in c.alert]
+    areas = [f"{c.name}: {a.name}" for c in chosen for a in c.alert if not a.off]
     if monitor.analyzer is not None and (site.alert_species or areas):  # real-time alerts (email, push)
         from camera_mcp.mailer import alert_recipient, email_settings, web_url
         from camera_mcp.push import push_settings
