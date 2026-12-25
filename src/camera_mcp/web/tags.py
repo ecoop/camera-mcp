@@ -269,7 +269,9 @@ def routes(ctx: Context) -> list[Route]:
         the groups seen on this site (rat, raccoon, songbirds, ...). Any other name can be typed.
         With ?camera=, also `quick`: the QUICK names most often tagged on that camera (used at least
         twice), the viewer's one-click buttons; the site's most used where the camera has none yet.
-        The site's `quick_species` follow them on every camera, and are in the picker too."""
+        The site's `quick_species` follow them on every camera, and are in the picker too. A pinned
+        name never takes one of the QUICK learned slots, so pinning one you tag a lot doesn't push
+        another off the row."""
         used = ctx.query(history.tagged_species)
         used = [] if isinstance(used, Response) else used
         pinned = list(ctx.site.quick_species) if ctx.site else []
@@ -279,9 +281,9 @@ def routes(ctx: Context) -> list[Route]:
         if cam:
             here = ctx.query(history.tagged_species, camera=cam, min_count=2)
             here = [] if isinstance(here, Response) else here
-            learned = (here or used)[:QUICK]
-            low = {n.lower() for n in learned}
-            out["quick"] = learned + [n for n in pinned if n.lower() not in low]
+            low = {n.lower() for n in pinned}
+            learned = [n for n in (here or used) if n.lower() not in low][:QUICK]
+            out["quick"] = learned + pinned
         return JSONResponse(out)
 
     async def api_visit_hidden_set(request: Request):
