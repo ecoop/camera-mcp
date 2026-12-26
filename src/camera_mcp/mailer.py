@@ -25,6 +25,7 @@ import os
 import smtplib
 import ssl
 from email.message import EmailMessage
+from email.utils import make_msgid
 from html import escape
 from pathlib import Path
 
@@ -91,14 +92,17 @@ def _message(subject: str, body: str, settings: dict[str, str], image: Path | by
     msg.set_content(body + (f"\n\n{link}" if link else ""))  # plain-text part, for clients without HTML
     data = image.read_bytes() if isinstance(image, Path) and image.is_file() else image if isinstance(image, bytes) else None
     if data is not None or link:
+        # a Content-ID of its own per message: mail apps can cache an inline picture by its ID, so a
+        # fixed one showed an earlier alert's close-up (another camera's) in a later alert
+        cid = make_msgid("img", domain="camera-mcp.local")
         html = (f"<div style='font:14px/1.4 -apple-system,system-ui,sans-serif'>"
                 f"<pre style='font:13px/1.4 ui-monospace,monospace;white-space:pre-wrap'>{escape(body)}</pre>"
                 + (f"<p><a href='{escape(link, quote=True)}'>Open the visit</a></p>" if link else "")
-                + ("<img src='cid:montage' style='max-width:100%;border-radius:6px'>" if data is not None else "")
+                + (f"<img src='cid:{cid[1:-1]}' style='max-width:100%;border-radius:6px'>" if data is not None else "")
                 + "</div>")
         msg.add_alternative(html, subtype="html")
         if data is not None:
-            msg.get_payload()[1].add_related(data, maintype="image", subtype="jpeg", cid="<montage>")
+            msg.get_payload()[1].add_related(data, maintype="image", subtype="jpeg", cid=cid)
     for name, blob in attachments:  # e.g. the full-resolution frame, to save or zoom
         msg.add_attachment(blob, maintype="image", subtype="jpeg", filename=name)
     return msg

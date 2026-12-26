@@ -1183,6 +1183,36 @@ def test_visits_open_by_number_from_the_ask_box_and_a_link(tmp_path):
     assert "$('#tag').href='/?visit='+id" in c.get("/visit/3/image").text
 
 
+def test_next_and_back_stay_inside_an_ask_result_set(tmp_path):
+    """An ask answer's visits (or several looked up by number) are a result set: next and back in the
+    viewer step through them, in the order shown, until "clear" (or a new question) ends it; then next
+    goes back to the queue picked before. One looked-up visit (an alert's link) isn't a set."""
+    from camera_mcp.web import build_app
+    _seed_visits(tmp_path)
+    cams = load_cameras(_cfg(tmp_path), require_login=False)
+    c = starlette_testclient.TestClient(build_app(cams, tmp_path, load_site(_cfg(tmp_path))))
+    page = c.get("/").text
+    # a visible clear beside the results, and the set as a queue beside next (never remembered)
+    assert '<div class="askset" id="askset" hidden>' in page and '<button id="askclear"' in page
+    assert '<option value="ask" id="qopt-ask" hidden disabled' in page
+    assert "$('#askclear').onclick=()=>clearAskSet(true);" in page
+    assert "qsel.onchange=()=>{markAskSet(); if(askQ())return;" in page and "q!=='ask'" in page
+    # an answer makes the set; asking again or looking up starts by ending the old one
+    submit = page[page.index("$('#askform').addEventListener('submit'"):page.index("askInit();\n")]
+    assert submit.index("clearAskSet(false);") < submit.index("fetch('/api/ask'") < submit.index("setAskSet();")
+    assert "if(v.length>1)setAskSet(); else clearAskSet(false);" in page
+    # next and back walk the set in order; past the end the viewer closes and says how to get out
+    assert "function advance(){if(askQ())nextInAskSet();" in page
+    assert "const i=ASKSET.indexOf(String(curVisit)), id=ASKSET[i+1], t=id&&askTile(id);" in page
+    assert "if(i>=0){const t=i>0&&askTile(ASKSET[i-1]); if(t)openVisit(t); return;}" in page
+    assert "clear them to go back to the feed" in page
+    assert "else if(t.closest('#askgrid')&&ASKSET&&!goingBack)qsel.value='ask';" in page
+    # clearing puts back the queue picked before the set
+    assert "if(!ASKSET)PREQ=qsel.value;" in page and "qsel.value=PREQ&&PREQ!=='ask'?PREQ:'grid';" in page
+    # the ids the set walks come from the tiles, which follow /api/visits/by-id's order (as asked)
+    assert [v["id"] for v in c.get("/api/visits/by-id?ids=4,1,3").json()["visits"]] == [4, 1, 3]
+
+
 def test_on_a_phone_the_feeds_top_stays_short(client):
     """Paused cameras share one chip; on a phone the filters fold behind a button that says what
     they're set to; the visit-number box shows only on feeds, where its answers appear."""
@@ -1220,7 +1250,7 @@ def test_next_from_the_map_walks_the_maps_dots(client):
     A tag that no longer matches the ticks takes its dot off; a visit opened elsewhere goes back to grid."""
     page = client.get("/").text
     assert '<option value="map" id="qopt-map" disabled' in page and '<option value="mapnear" id="qopt-mapnear" disabled' in page
-    assert "function advance(){if(mapQ())nextOnMap();" in page
+    assert "function advance(){if(askQ())nextInAskSet(); else if(mapQ())nextOnMap();" in page
     assert "if(t.closest('#mapgrid')){MAPSEEN.add(String(id)); if(!mapQ()&&!goingBack)qsel.value=MAPMODE;}" in page
     assert "else if(mapQ()&&!goingBack)qsel.value='grid';" in page
     assert "el.onclick=()=>{hideTip(); openMapDot(v.id);};" in page

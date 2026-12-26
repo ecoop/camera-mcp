@@ -24,7 +24,9 @@ def routes(ctx: Context) -> list[Route]:
 
     async def api_ask(request: Request) -> JSONResponse:
         """A plain-English question about the visit log, answered by Claude with read-only history
-        tools (see ask.py). Only metadata leaves the machine; spend is capped per day."""
+        tools (see ask.py). Only metadata leaves the machine; spend is capped per day. `visits` are the
+        ones the answer names, in the order it names them: the dashboard shows them as a result set
+        that the visit viewer's next and back step through, in that order, until it's cleared."""
         try:
             question = (await request.json()).get("question", "")
         except (ValueError, json.JSONDecodeError, AttributeError):
