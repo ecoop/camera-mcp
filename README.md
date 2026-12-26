@@ -410,8 +410,10 @@ last 14 days and what you tagged those visits as (`64 sent · cat 6, doves/pigeo
 you can see which alert is mostly wrong. An alert area can be switched off there: it stays as drawn
 (`"off": true`) and sends nothing until it's switched back on, which restarts the monitor as a zones
 save does. **Species alerts** are edited there too: add one for any group (cat, owls, fox, …),
-switch it off, or pick the cameras it watches (none picked: every camera), so a "cat" alert can skip
-a camera where squirrels keep getting called cats. They're saved in `data/alerts.json`; until the
+switch it off, or choose the cameras it watches, so a "cat" alert can skip a camera where squirrels
+keep getting called cats. They're a grid, an alert per row and a camera per column: a lit square is a
+camera it watches, one tap lights or clears it, and nothing changes until **Save** (one monitor
+restart for the lot). They're saved in `data/alerts.json`; until the
 page first saves, `alert_species` in the YAML are the alerts, on every camera. The monitor records each alert it sends
 (table `alerts_sent`), so the counts start from when it first ran with this.
 

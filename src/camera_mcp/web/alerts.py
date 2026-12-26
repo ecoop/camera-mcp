@@ -15,7 +15,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from camera_mcp.alertrules import SpeciesAlert, alert_names, load_species_alerts, save_species_alerts
+from camera_mcp.alertrules import (
+    SpeciesAlert, alert_names, load_species_alerts, parse_species_alerts, save_species_alerts,
+)
 from camera_mcp.config import find_camera
 from camera_mcp.errors import ConfigError
 from camera_mcp.times import iso
@@ -77,6 +79,40 @@ def routes(ctx: Context) -> list[Route]:
         reloaded, detail = _reload_monitor()
         return JSONResponse({"ok": True, "reloaded": reloaded, "reload_detail": detail,
                              "species": [r.name for r in rules]})
+
+    async def api_species_alerts_put(request: Request) -> JSONResponse:
+        """Replace every species alert at once ({"species": [{"name", "off", "cameras"}, ...]}): the
+        page's Save, so a batch of changes restarts the monitor once. A list naming every camera is
+        stored as none (every camera, including any added later); an alert must watch at least one."""
+        if not ctx.editable:
+            return JSONResponse({"error": "editing is disabled (CAMERA_MCP_WEB_READONLY)"}, status_code=403)
+        try:
+            body = await request.json()
+        except (ValueError, json.JSONDecodeError):
+            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        if not isinstance(body, dict) or not isinstance(body.get("species"), list):
+            return JSONResponse({"error": 'send {"species": [{"name", "off", "cameras"}, ...]}'}, status_code=400)
+        everyone = {c.name for c in ctx.cameras.values() if c.enabled}
+        items = []
+        for a in body["species"]:
+            if not isinstance(a, dict):
+                return JSONResponse({"error": "each species alert must be an object"}, status_code=400)
+            cams = a.get("cameras") or []
+            if not isinstance(cams, list) or not all(isinstance(c, str) for c in cams):
+                return JSONResponse({"error": f"{a.get('name')}: cameras must be a list of camera names"}, status_code=400)
+            found = [find_camera(ctx.cameras, c) for c in cams]
+            if None in found:
+                return JSONResponse({"error": f"{a.get('name')}: unknown camera in {cams!r}"}, status_code=400)
+            names = list(dict.fromkeys(c.name for c in found))
+            if "cameras" in a and not names:
+                return JSONResponse({"error": f"{a.get('name')}: pick at least one camera, or switch it off"},
+                                    status_code=400)
+            items.append({**a, "cameras": [] if set(names) >= everyone else names})
+        try:
+            rules = parse_species_alerts(items, "species alerts")
+        except ConfigError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        return await to_thread(save_and_reload, list(rules))
 
     async def api_species_alert_set(request: Request) -> JSONResponse:
         """Add or change one species alert ({"name", "off"?, "cameras"?: [...]}, empty cameras: every
@@ -167,5 +203,6 @@ def routes(ctx: Context) -> list[Route]:
         Route("/api/alerts", api_alerts),
         Route("/api/alerts/area/{camera}/{name}", api_alert_area_set, methods=["POST"]),
         Route("/api/alerts/species", api_species_alert_set, methods=["POST"]),
+        Route("/api/alerts/species", api_species_alerts_put, methods=["PUT"]),
         Route("/api/alerts/species/{name:path}", api_species_alert_delete, methods=["DELETE"]),
     ]

@@ -1451,3 +1451,28 @@ def test_species_alerts_are_added_limited_switched_off_and_removed(tmp_path, no_
     assert c.post("/api/alerts/species", json={"name": "cat", "cameras": ["garage"]}).status_code == 400
     assert c.post("/api/alerts/species", json={"name": "cat", "off": "no"}).status_code == 400
     assert c.delete("/api/alerts/species/fox").status_code == 404
+
+
+def test_the_species_grid_saves_every_alert_at_once(tmp_path, no_reload, monkeypatch):
+    import json
+    import camera_mcp.web.zones as zones_mod
+    from camera_mcp.web import build_app
+    restarts = []
+    monkeypatch.setattr(zones_mod, "_reload_monitor", lambda: restarts.append(1) or (True, "stubbed"))
+    p = tmp_path / "cameras.yaml"
+    p.write_text("site:\n  alert_species: [coyote, cat]\n"
+                 "cameras:\n  - {name: backyard, source: b.mp4}\n  - {name: alley, source: a.mp4}\n")
+    c = starlette_testclient.TestClient(build_app(load_cameras(str(p), require_login=False), tmp_path, load_site(str(p))))
+    r = c.put("/api/alerts/species", json={"species": [
+        {"name": "cat", "off": False, "cameras": ["alley"]},
+        {"name": "coyote", "off": False, "cameras": ["backyard", "alley"]},  # every camera: stored as none
+        {"name": "owls", "off": True, "cameras": ["alley"]}]})
+    assert r.status_code == 200 and restarts == [1]  # one save, one restart
+    assert json.loads((tmp_path / "alerts.json").read_text())["species"] == [
+        {"name": "cat", "cameras": ["alley"]}, {"name": "coyote"}, {"name": "owls", "off": True, "cameras": ["alley"]}]
+    for bad in ({"species": [{"name": "cat", "cameras": []}]},  # watching nothing
+                {"species": [{"name": "cat", "cameras": ["garage"]}]},
+                {"species": [{"name": "cat"}, {"name": "cat"}]},
+                {"species": "cat"}):
+        assert c.put("/api/alerts/species", json=bad).status_code == 400
+    assert c.post("/api/alerts/species", json={"name": "fox"}).status_code == 200  # POST still adds one
