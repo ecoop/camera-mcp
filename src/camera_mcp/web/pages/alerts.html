@@ -40,28 +40,46 @@ ul.recent a{color:var(--accent)}
 .ro{font-family:var(--mono);font-size:.72rem;color:var(--muted)}
 #status{font-family:var(--mono);font-size:.78rem;color:var(--muted);min-height:1.2rem}
 #status.err{color:var(--warn)}
-.cams{display:flex;gap:.3rem;flex-wrap:wrap;margin:.35rem 0 .1rem;align-items:center}
-.cams .k{font-family:var(--mono);font-size:.74rem;color:var(--muted)}
-.cams label{font-family:var(--mono);font-size:.76rem;border:1px solid var(--line);border-radius:7px;padding:.35rem .6rem;
-  cursor:pointer;min-height:36px;display:flex;align-items:center;gap:.3rem}
-.cams label.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
-.cams input{display:none}
+h2{font-size:1rem;margin:1.4rem 0 .3rem}
+.gridwrap{overflow-x:auto;background:var(--frame);border:1px solid var(--line);border-radius:10px;margin-bottom:.6rem}
+table.grid{border-collapse:collapse;width:100%;font-family:var(--mono);font-size:.78rem}
+.grid th,.grid td{padding:.35rem .4rem;border-bottom:1px solid var(--line);text-align:center;white-space:nowrap}
+.grid th{font-weight:500;color:var(--muted);font-size:.72rem}
+.grid th.cam{writing-mode:vertical-rl;transform:rotate(180deg);height:6.2rem;vertical-align:bottom;padding:.4rem .2rem}
+.grid td.nm,.grid th.nm{text-align:left;position:sticky;left:0;background:var(--frame);z-index:1}
+.grid tr.off td:not(.nm):not(.sw){opacity:.45}
+.grid tr.changed td.nm{box-shadow:inset 3px 0 var(--accent)}
+.grid tr.detail td{text-align:left;white-space:normal;background:var(--paper)}
 button{font-family:var(--mono);font-size:.78rem;background:var(--frame);color:var(--ink);border:1px solid var(--line);
-  border-radius:7px;padding:.4rem .7rem;cursor:pointer;min-height:36px}
-button.rm{color:var(--warn);border-color:var(--warn)}
-.add{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:0 0 1rem}
+  border-radius:7px;padding:.4rem .7rem;cursor:pointer;min-height:36px;touch-action:manipulation}
+button.cell{width:2.6rem;height:2.6rem;padding:0;font-size:1rem;color:var(--muted)}
+button.cell[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+button.sw{width:3.4rem}
+button.sw[aria-pressed=true]{color:var(--good);border-color:var(--good)}
+button.nmb{border:none;background:none;padding:.2rem 0;font-weight:600;font-size:.86rem;color:var(--ink);text-align:left}
+button.rm{color:var(--warn);border-color:var(--line);padding:.2rem .5rem}
+.st{color:var(--muted);text-align:left!important}
+.add{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.2rem 0 .4rem}
 .add select{font-family:var(--mono);font-size:.8rem;padding:.4rem;border:1px solid var(--line);border-radius:7px;
   background:var(--frame);color:var(--ink);min-height:36px}
+.savebar{position:sticky;bottom:0;display:flex;gap:.6rem;align-items:center;justify-content:flex-end;flex-wrap:wrap;
+  background:var(--chrome);border:1px solid var(--line);border-radius:10px;padding:.5rem .7rem;margin:.6rem 0;font-family:var(--mono);font-size:.8rem}
+.savebar[hidden]{display:none}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
 </style></head><body><div class="wrap">
 <div class="bar"><div class="brand">&#129437; Yard Sentry</div>
   <nav class="tabs"><a href="/">feeds</a><a href="/analytics">analytics</a><a href="/map">map</a>
     <a href="/zones">zones</a><a href="/alerts" class="active">alerts</a></nav></div>
-<p class="note" id="intro">Every real-time alert: what it sent in the last <span id="days">14</span> days and what you tagged those visits as.
-  A species alert goes out the first time that group is seen; pick cameras to limit it (none picked: every camera).
-  Alert areas are drawn and tuned on the <a href="/zones">zones</a> page; switching one off here keeps it as drawn.
-  Every change restarts the monitor.</p>
-<div class="add" id="add" hidden><select id="addname"></select><button id="addbtn">add species alert</button></div>
+<p class="note" id="intro">Every real-time alert: what it sent in the last <span id="days">14</span> days and what you tagged those visits as.</p>
 <div id="status"></div>
+<h2>Species alerts</h2>
+<p class="note">One goes out the first time that group is seen on a lit camera. Tap a square to light it or not;
+  nothing changes until you press <b>Save</b>, which restarts the monitor once. Tap a name for its latest alerts.</p>
+<div class="gridwrap"><table class="grid" id="grid"></table></div>
+<div class="add" id="add" hidden><select id="addname"></select><button id="addbtn">add species alert</button></div>
+<div class="savebar" id="savebar" hidden><span id="pending"></span><button id="discard">discard</button><button class="primary" id="save">save</button></div>
+<h2>Alert areas</h2>
+<p class="note">Drawn and tuned on the <a href="/zones">zones</a> page. Switching one off keeps it as drawn, and restarts the monitor.</p>
 <div id="list"></div>
 </div>
 <script>
@@ -79,9 +97,7 @@ function card(a){
     (r.visit!=null?` &middot; <a href="/?visit=${r.visit}&at=${encodeURIComponent(r.at)}">open</a>`:'')+'</li>').join('');
   const sw=a.editable?`<label class="switch"><input type="checkbox" data-kind="${a.kind}" data-cam="${esc(a.camera||'')}" data-name="${esc(a.name)}" ${a.off?'':'checked'}>${a.off?'off':'on'}</label>`
     :`<span class="ro">${a.off?'off':'on'} (read-only)</span>`;
-  const cams=a.kind==='species'&&a.editable?`<div class="cams"><span class="k">cameras:</span>`+CAMS.map(c=>
-    `<label class="${a.cameras.includes(c)?'on':''}"><input type="checkbox" data-sp="${esc(a.name)}" value="${esc(c)}" ${a.cameras.includes(c)?'checked':''}>${esc(c)}</label>`).join('')+
-    `<button class="rm" data-rm="${esc(a.name)}">remove</button></div>`:'';
+  const cams='';
   const extra=a.kind==='area'?` &middot; min size ${a.min_size||0} &middot; never for: ${a.skip.length?esc(a.skip.join(', ')):'nothing'}`:'';
   return `<div class="card${a.off?' off':''}"><div class="head"><span class="kind ${a.kind}">${a.kind}</span>`+
     `<span class="name">${esc(a.name)}</span>${sw}</div>`+
@@ -89,38 +105,85 @@ function card(a){
     `<div class="stats"><b>${a.sent}</b> sent on <b>${a.visits}</b> visit${a.visits===1?'':'s'} &middot; <b>${a.tagged}</b> tagged</div>`+
     (as?`<div class="as">${as}</div>`:'')+
     (rec?`<details><summary>latest ${a.recent.length}</summary><ul class="recent">${rec}</ul></details>`:'')+'</div>';}
-let CAMS=[];
+let CAMS=[], SAVED=[], DRAFT=[], INFO={}, EDIT=false, OPEN=new Set();
+const json=(b,m='POST')=>({method:m,headers:{'content-type':'application/json'},body:JSON.stringify(b)});
+const key=a=>JSON.stringify([a.name,a.off,[...a.cams].sort()]);
+// A species alert as the grid holds it: `cams` is the cameras it watches (every camera: all lit).
+const fromApi=a=>({name:a.name,off:a.off,cams:new Set(a.cameras.length?a.cameras:CAMS)});
+function changes(){
+  const was=new Map(SAVED.map(a=>[a.name,key(a)])), now=new Map(DRAFT.map(a=>[a.name,key(a)]));
+  let n=0;for(const [k,v] of now)if(was.get(k)!==v)n++;for(const k of was.keys())if(!now.has(k))n++;return n;}
+function stat(name){const a=INFO[name];if(!a)return 'new';
+  const hits=a.tagged_as.filter(([n])=>hit(a,n)).reduce((t,[,c])=>t+c,0);
+  return `${a.sent} sent`+(a.tagged?` · ${hits} of ${a.tagged} tagged right`:'');}
+function grid(){
+  const was=new Map(SAVED.map(a=>[a.name,key(a)]));
+  let h=`<tr><th class="nm">alert</th><th>on</th>`+CAMS.map(c=>`<th class="cam">${esc(c)}</th>`).join('')+`<th class="st">last ${$('#days').textContent} days</th>${EDIT?'<th></th>':''}</tr>`;
+  for(const a of DRAFT){
+    const ch=was.get(a.name)!==key(a);
+    h+=`<tr class="${a.off?'off':''} ${ch?'changed':''}"><td class="nm"><button class="nmb" data-open="${esc(a.name)}">${esc(a.name)}</button></td>`+
+      `<td class="sw"><button class="sw" data-sw="${esc(a.name)}" aria-pressed="${!a.off}" ${EDIT?'':'disabled'}>${a.off?'off':'on'}</button></td>`+
+      CAMS.map(c=>`<td><button class="cell" data-sp="${esc(a.name)}" data-cam="${esc(c)}" aria-pressed="${a.cams.has(c)}" aria-label="${esc(a.name)} on ${esc(c)}" ${EDIT?'':'disabled'}>${a.cams.has(c)?'&#10003;':''}</button></td>`).join('')+
+      `<td class="st">${esc(stat(a.name))}</td>`+(EDIT?`<td><button class="rm" data-rm="${esc(a.name)}" aria-label="remove ${esc(a.name)}">&times;</button></td>`:'')+'</tr>';
+    if(OPEN.has(a.name)&&INFO[a.name])h+=`<tr class="detail"><td colspan="${CAMS.length+3+(EDIT?1:0)}">${detail(INFO[a.name])}</td></tr>`;}
+  if(!DRAFT.length)h+=`<tr><td colspan="${CAMS.length+3}" class="st">No species alerts.</td></tr>`;
+  $('#grid').innerHTML=h;
+  const have=new Set(DRAFT.map(a=>a.name));
+  $('#addname').innerHTML=CHOICES.filter(n=>!have.has(n)).map(n=>`<option>${esc(n)}</option>`).join('');
+  const n=changes();$('#savebar').hidden=!n;$('#pending').textContent=`${n} unsaved change${n===1?'':'s'}`;}
+let CHOICES=[];
+const find=n=>DRAFT.find(a=>a.name===n);
+$('#grid').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.dataset.open){OPEN.has(b.dataset.open)?OPEN.delete(b.dataset.open):OPEN.add(b.dataset.open);}
+  else if(b.dataset.sw){const a=find(b.dataset.sw);a.off=!a.off;}
+  else if(b.dataset.cam){const a=find(b.dataset.sp);a.cams.has(b.dataset.cam)?a.cams.delete(b.dataset.cam):a.cams.add(b.dataset.cam);}
+  else if(b.dataset.rm){DRAFT=DRAFT.filter(a=>a.name!==b.dataset.rm);}
+  grid();};
+$('#addbtn').onclick=()=>{const n=$('#addname').value;if(n){DRAFT.push({name:n,off:false,cams:new Set(CAMS)});grid();}};
+$('#discard').onclick=()=>{DRAFT=SAVED.map(a=>({...a,cams:new Set(a.cams)}));status('');grid();};
+$('#save').onclick=async()=>{
+  const bad=DRAFT.find(a=>!a.off&&!a.cams.size);
+  if(bad){status(`${bad.name}: light at least one camera, or switch it off`,true);return;}
+  $('#save').disabled=true;status('saving…');
+  try{const r=await fetch('/api/alerts/species',json({species:DRAFT.map(a=>({name:a.name,off:a.off,cameras:a.cams.size?[...a.cams]:CAMS}))},'PUT'));
+    const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+    status('saved'+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);
+    await load(true);}
+  catch(e){status('could not save: '+e.message,true);}
+  $('#save').disabled=false;};
+window.addEventListener('beforeunload',e=>{if(changes()){e.preventDefault();e.returnValue='';}});
+function detail(a){
+  const as=a.tagged_as.map(([n,c])=>`<span class="${n==='false'?'false':hit(a,n)?'hit':''}">${esc(n)} ${c}</span>`).join('');
+  const rec=a.recent.map(r=>`<li>${esc(when(r.at))} &middot; ${esc(r.camera)} &middot; called ${esc(r.label)}`+
+    (r.verdict?` &middot; tagged ${esc(r.verdict==='false'?'false':(r.tagged||r.verdict))}`:' &middot; not tagged')+
+    (r.visit!=null?` &middot; <a href="/?visit=${r.visit}&at=${encodeURIComponent(r.at)}">open</a>`:'')+'</li>').join('');
+  return (as?`<div class="as">${as}</div>`:'')+(rec?`<ul class="recent">${rec}</ul>`:'<span class="st">nothing sent</span>');}
 async function post(url,opts,what){
   status(what+'…');
   try{const r=await fetch(url,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
     status(what+' done'+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
   catch(e){status('could not save: '+e.message,true);}
   load();}
-const json=b=>({method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
-async function load(){
+// fresh: replace the grid's unsaved changes with what's saved (after a save, or on first load)
+async function load(fresh){
   let d;
   try{const r=await fetch('/api/alerts');d=await r.json();if(!r.ok)throw new Error(d.error||r.status);}
   catch(e){status('could not load alerts: '+e.message,true);return;}
-  $('#days').textContent=d.days;CAMS=d.camera_names||[];
-  const have=new Set(d.alerts.filter(a=>a.kind==='species').map(a=>a.name));
-  $('#add').hidden=!d.editable;
-  $('#addname').innerHTML=(d.choices||[]).filter(n=>!have.has(n)).map(n=>`<option>${esc(n)}</option>`).join('');
-  $('#list').innerHTML=d.alerts.length?d.alerts.map(card).join(''):'<p class="note">No alerts are set.</p>';
-  document.querySelectorAll('.switch input').forEach(inp=>inp.onchange=()=>toggle(inp));
-  document.querySelectorAll('.cams input').forEach(inp=>inp.onchange=()=>{
-    const sp=inp.dataset.sp,picked=[...document.querySelectorAll('.cams input')].filter(i=>i.dataset.sp===sp&&i.checked).map(i=>i.value);
-    post('/api/alerts/species',json({name:sp,cameras:picked}),`${sp}: `+(picked.length?picked.join(', '):'every camera'));});
-  document.querySelectorAll('button.rm').forEach(b=>b.onclick=()=>{
-    if(confirm(`Remove the ${b.dataset.rm} alert?`))post('/api/alerts/species/'+encodeURIComponent(b.dataset.rm),{method:'DELETE'},`removing ${b.dataset.rm}`);});}
-$('#addbtn').onclick=()=>{const n=$('#addname').value;if(n)post('/api/alerts/species',json({name:n}),`adding ${n}`);};
+  $('#days').textContent=d.days;CAMS=d.camera_names||[];CHOICES=d.choices||[];EDIT=d.editable;
+  const sp=d.alerts.filter(a=>a.kind==='species');
+  INFO=Object.fromEntries(sp.map(a=>[a.name,a]));
+  SAVED=sp.map(fromApi);
+  if(fresh||!changes())DRAFT=SAVED.map(a=>({...a,cams:new Set(a.cams)}));
+  $('#add').hidden=!EDIT;grid();
+  const areas=d.alerts.filter(a=>a.kind==='area');
+  $('#list').innerHTML=areas.length?areas.map(card).join(''):'<p class="note">No alert areas: draw one on the zones page.</p>';
+  document.querySelectorAll('.switch input').forEach(inp=>inp.onchange=()=>toggle(inp));}
 async function toggle(inp){
   const off=!inp.checked;inp.disabled=true;status((off?'switching off ':'switching on ')+inp.dataset.name+'…');
-  const sp=inp.dataset.kind==='species';
-  try{const r=await fetch(sp?'/api/alerts/species':`/api/alerts/area/${encodeURIComponent(inp.dataset.cam)}/${encodeURIComponent(inp.dataset.name)}`,
-      json(sp?{name:inp.dataset.name,off}:{off}));
+  try{const r=await fetch(`/api/alerts/area/${encodeURIComponent(inp.dataset.cam)}/${encodeURIComponent(inp.dataset.name)}`,json({off}));
     const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
     status(`${inp.dataset.name} is ${off?'off':'on'}`+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
   catch(e){inp.checked=off;status('could not save: '+e.message,true);}
   inp.disabled=false;load();}
-load();
+load(true);
 </script></body></html>
