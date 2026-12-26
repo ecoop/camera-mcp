@@ -120,3 +120,16 @@ def test_tls_context_uses_a_ca_bundle_and_honours_insecure():
     assert secure.check_hostname is True
     insecure = _tls_context({"SMTP_INSECURE": "1"})
     assert insecure.verify_mode == ssl.CERT_NONE and insecure.check_hostname is False
+
+
+def test_each_message_gives_its_inline_picture_its_own_content_id(creds_file):
+    # a fixed Content-ID let a mail app show an earlier alert's cached close-up in a later one
+    def cid_of(msg):
+        (img,) = [p for p in msg.walk() if p.get_content_type() == "image/jpeg"]
+        html = next(p for p in msg.walk() if p.get_content_type() == "text/html").get_content()
+        assert f"cid:{img['Content-ID'][1:-1]}" in html  # the page points at its own picture
+        return img["Content-ID"]
+    s = mailer.email_settings()
+    a = cid_of(mailer._message("a", "a", s, b"\xff\xd8 one"))
+    b = cid_of(mailer._message("b", "b", s, b"\xff\xd8 two"))
+    assert a != b
