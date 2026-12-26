@@ -1415,3 +1415,39 @@ def test_alerts_page_counts_what_each_alert_sent_and_switches_an_area_off(tmp_pa
     assert c.get("/api/zones").json()["cameras"][1]["alert"][1]["off"] is True  # the zone editor sees it
     assert c.post("/api/alerts/area/alley/nope", json={"off": True}).status_code == 404
     assert c.post("/api/alerts/area/alley/rat on the roof", json={"off": "yes"}).status_code == 400
+
+
+def test_species_alerts_are_added_limited_switched_off_and_removed(tmp_path, no_reload, monkeypatch):
+    import json
+    import camera_mcp.web.zones as zones_mod
+    from camera_mcp.web import build_app
+    monkeypatch.setattr(zones_mod, "_reload_monitor", lambda: (True, "stubbed"))
+    p = tmp_path / "cameras.yaml"
+    p.write_text("site:\n  alert_species: [coyote, cat]\n"
+                 "cameras:\n  - {name: backyard, source: b.mp4}\n  - {name: alley, source: a.mp4}\n")
+    c = starlette_testclient.TestClient(build_app(load_cameras(str(p), require_login=False), tmp_path, load_site(str(p))))
+
+    def species():
+        d = c.get("/api/alerts").json()
+        return {a["name"]: (a["off"], a["cameras"]) for a in d["alerts"] if a["kind"] == "species"}
+    d = c.get("/api/alerts").json()
+    assert species() == {"coyote": (False, []), "cat": (False, [])}  # from the YAML until a save
+    assert "owls" in d["choices"] and d["camera_names"] == ["backyard", "alley"]
+
+    assert c.post("/api/alerts/species", json={"name": "cat", "cameras": ["Alley"]}).json()["reloaded"]
+    assert c.post("/api/alerts/species", json={"name": "Owls"}).status_code == 200
+    assert c.post("/api/alerts/species", json={"name": "coyote", "off": True}).status_code == 200
+    assert species() == {"coyote": (True, []), "cat": (False, ["alley"]), "owls": (False, [])}
+    assert c.post("/api/alerts/species", json={"name": "cat", "off": True}).status_code == 200
+    assert species()["cat"] == (True, ["alley"])  # cameras kept when only off is sent
+    assert c.delete("/api/alerts/species/coyote").status_code == 200
+    assert c.post("/api/alerts/species", json={"name": "doves/pigeons"}).status_code == 200
+    assert c.delete("/api/alerts/species/" + "doves%2Fpigeons").status_code == 200
+    assert set(species()) == {"cat", "owls"}
+    assert json.loads((tmp_path / "alerts.json").read_text())["species"] == [
+        {"name": "cat", "off": True, "cameras": ["alley"]}, {"name": "owls"}]
+
+    assert c.post("/api/alerts/species", json={"name": "unicorn"}).status_code == 400
+    assert c.post("/api/alerts/species", json={"name": "cat", "cameras": ["garage"]}).status_code == 400
+    assert c.post("/api/alerts/species", json={"name": "cat", "off": "no"}).status_code == 400
+    assert c.delete("/api/alerts/species/fox").status_code == 404

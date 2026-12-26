@@ -47,7 +47,10 @@ class Alerter:
 
     def __init__(self, species, settings, recipient, tz, web_url: str | None = None,
                  push: dict[str, str] | None = None):
-        self.species = set(species)
+        # species alerts: names (every camera) or alertrules.SpeciesAlert (on/off, which cameras)
+        from camera_mcp.alertrules import SpeciesAlert
+        self.rules = {r.name: r for r in (s if isinstance(s, SpeciesAlert) else SpeciesAlert(str(s)) for s in species)}
+        self.species = {n for n, r in self.rules.items() if not r.off}
         self.push = push  # ntfy settings (push.push_settings), or None: no push
         self.settings = settings
         self.recipient = recipient
@@ -66,7 +69,8 @@ class Alerter:
     def maybe_alert(self, camera: str, species: str, t: float, photo: Photo | None = None,
                     visit: int | None = None) -> bool:
         """Alert on a high-priority species; whether it went out (not off, nor in its cooldown)."""
-        if species in self.species:
+        rule = self.rules.get(species)
+        if rule is not None and rule.applies(camera):
             return self._send(species, f"{species} at {camera}, {self._when(t)}", camera, t, photo, visit)
         return False
 

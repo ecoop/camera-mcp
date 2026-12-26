@@ -40,12 +40,27 @@ ul.recent a{color:var(--accent)}
 .ro{font-family:var(--mono);font-size:.72rem;color:var(--muted)}
 #status{font-family:var(--mono);font-size:.78rem;color:var(--muted);min-height:1.2rem}
 #status.err{color:var(--warn)}
+.cams{display:flex;gap:.3rem;flex-wrap:wrap;margin:.35rem 0 .1rem;align-items:center}
+.cams .k{font-family:var(--mono);font-size:.74rem;color:var(--muted)}
+.cams label{font-family:var(--mono);font-size:.76rem;border:1px solid var(--line);border-radius:7px;padding:.35rem .6rem;
+  cursor:pointer;min-height:36px;display:flex;align-items:center;gap:.3rem}
+.cams label.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.cams input{display:none}
+button{font-family:var(--mono);font-size:.78rem;background:var(--frame);color:var(--ink);border:1px solid var(--line);
+  border-radius:7px;padding:.4rem .7rem;cursor:pointer;min-height:36px}
+button.rm{color:var(--warn);border-color:var(--warn)}
+.add{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:0 0 1rem}
+.add select{font-family:var(--mono);font-size:.8rem;padding:.4rem;border:1px solid var(--line);border-radius:7px;
+  background:var(--frame);color:var(--ink);min-height:36px}
 </style></head><body><div class="wrap">
 <div class="bar"><div class="brand">&#129437; Yard Sentry</div>
   <nav class="tabs"><a href="/">feeds</a><a href="/analytics">analytics</a><a href="/map">map</a>
     <a href="/zones">zones</a><a href="/alerts" class="active">alerts</a></nav></div>
 <p class="note" id="intro">Every real-time alert: what it sent in the last <span id="days">14</span> days and what you tagged those visits as.
-  Alert areas are drawn and tuned on the <a href="/zones">zones</a> page; switching one off here keeps it as drawn. Species alerts are set in the camera YAML (<code>site.alert_species</code>) for now.</p>
+  A species alert goes out the first time that group is seen; pick cameras to limit it (none picked: every camera).
+  Alert areas are drawn and tuned on the <a href="/zones">zones</a> page; switching one off here keeps it as drawn.
+  Every change restarts the monitor.</p>
+<div class="add" id="add" hidden><select id="addname"></select><button id="addbtn">add species alert</button></div>
 <div id="status"></div>
 <div id="list"></div>
 </div>
@@ -62,26 +77,47 @@ function card(a){
   const rec=a.recent.map(r=>`<li>${esc(when(r.at))} &middot; ${esc(r.camera)} &middot; called ${esc(r.label)}`+
     (r.verdict?` &middot; tagged ${esc(r.verdict==='false'?'false':(r.tagged||r.verdict))}`:' &middot; not tagged')+
     (r.visit!=null?` &middot; <a href="/?visit=${r.visit}&at=${encodeURIComponent(r.at)}">open</a>`:'')+'</li>').join('');
-  const sw=a.kind==='area'?(a.editable?`<label class="switch"><input type="checkbox" data-cam="${esc(a.camera)}" data-name="${esc(a.name)}" ${a.off?'':'checked'}>${a.off?'off':'on'}</label>`
-    :`<span class="ro">${a.off?'off':'on'} (read-only)</span>`):'<span class="ro">on &middot; set in YAML</span>';
+  const sw=a.editable?`<label class="switch"><input type="checkbox" data-kind="${a.kind}" data-cam="${esc(a.camera||'')}" data-name="${esc(a.name)}" ${a.off?'':'checked'}>${a.off?'off':'on'}</label>`
+    :`<span class="ro">${a.off?'off':'on'} (read-only)</span>`;
+  const cams=a.kind==='species'&&a.editable?`<div class="cams"><span class="k">cameras:</span>`+CAMS.map(c=>
+    `<label class="${a.cameras.includes(c)?'on':''}"><input type="checkbox" data-sp="${esc(a.name)}" value="${esc(c)}" ${a.cameras.includes(c)?'checked':''}>${esc(c)}</label>`).join('')+
+    `<button class="rm" data-rm="${esc(a.name)}">remove</button></div>`:'';
   const extra=a.kind==='area'?` &middot; min size ${a.min_size||0} &middot; never for: ${a.skip.length?esc(a.skip.join(', ')):'nothing'}`:'';
   return `<div class="card${a.off?' off':''}"><div class="head"><span class="kind ${a.kind}">${a.kind}</span>`+
     `<span class="name">${esc(a.name)}</span>${sw}</div>`+
-    `<div class="where">${esc(a.where)}${extra}</div>`+
+    `<div class="where">${esc(a.where)}${extra}</div>`+cams+
     `<div class="stats"><b>${a.sent}</b> sent on <b>${a.visits}</b> visit${a.visits===1?'':'s'} &middot; <b>${a.tagged}</b> tagged</div>`+
     (as?`<div class="as">${as}</div>`:'')+
     (rec?`<details><summary>latest ${a.recent.length}</summary><ul class="recent">${rec}</ul></details>`:'')+'</div>';}
+let CAMS=[];
+async function post(url,opts,what){
+  status(what+'…');
+  try{const r=await fetch(url,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+    status(what+' done'+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
+  catch(e){status('could not save: '+e.message,true);}
+  load();}
+const json=b=>({method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
 async function load(){
   let d;
   try{const r=await fetch('/api/alerts');d=await r.json();if(!r.ok)throw new Error(d.error||r.status);}
   catch(e){status('could not load alerts: '+e.message,true);return;}
-  $('#days').textContent=d.days;
+  $('#days').textContent=d.days;CAMS=d.camera_names||[];
+  const have=new Set(d.alerts.filter(a=>a.kind==='species').map(a=>a.name));
+  $('#add').hidden=!d.editable;
+  $('#addname').innerHTML=(d.choices||[]).filter(n=>!have.has(n)).map(n=>`<option>${esc(n)}</option>`).join('');
   $('#list').innerHTML=d.alerts.length?d.alerts.map(card).join(''):'<p class="note">No alerts are set.</p>';
-  document.querySelectorAll('.switch input').forEach(inp=>inp.onchange=()=>toggle(inp));}
+  document.querySelectorAll('.switch input').forEach(inp=>inp.onchange=()=>toggle(inp));
+  document.querySelectorAll('.cams input').forEach(inp=>inp.onchange=()=>{
+    const sp=inp.dataset.sp,picked=[...document.querySelectorAll('.cams input')].filter(i=>i.dataset.sp===sp&&i.checked).map(i=>i.value);
+    post('/api/alerts/species',json({name:sp,cameras:picked}),`${sp}: `+(picked.length?picked.join(', '):'every camera'));});
+  document.querySelectorAll('button.rm').forEach(b=>b.onclick=()=>{
+    if(confirm(`Remove the ${b.dataset.rm} alert?`))post('/api/alerts/species/'+encodeURIComponent(b.dataset.rm),{method:'DELETE'},`removing ${b.dataset.rm}`);});}
+$('#addbtn').onclick=()=>{const n=$('#addname').value;if(n)post('/api/alerts/species',json({name:n}),`adding ${n}`);};
 async function toggle(inp){
   const off=!inp.checked;inp.disabled=true;status((off?'switching off ':'switching on ')+inp.dataset.name+'…');
-  try{const r=await fetch(`/api/alerts/area/${encodeURIComponent(inp.dataset.cam)}/${encodeURIComponent(inp.dataset.name)}`,
-      {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({off})});
+  const sp=inp.dataset.kind==='species';
+  try{const r=await fetch(sp?'/api/alerts/species':`/api/alerts/area/${encodeURIComponent(inp.dataset.cam)}/${encodeURIComponent(inp.dataset.name)}`,
+      json(sp?{name:inp.dataset.name,off}:{off}));
     const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
     status(`${inp.dataset.name} is ${off?'off':'on'}`+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
   catch(e){inp.checked=off;status('could not save: '+e.message,true);}
