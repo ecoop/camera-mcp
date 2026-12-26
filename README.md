@@ -533,6 +533,12 @@ counts, camera names), never images or clips. It can't change settings or contro
 The same box finds visits by number, with no model call and whether or not asking is on: `#15779`
 opens that visit ready to tag, and `#13818 #7151` shows several.
 
+An answer's visits (or several looked up by number) are a **result set**: open one and the viewer's
+**next** and **back** (and moving on after a tag) step through those visits only, in the order shown,
+so you can tag your way through an answer without wandering into the feed. **clear**, under the
+answer, ends it (as does a new question, which replaces it), and next goes back to the queue it had
+before. The set is also offered as "these results" in the queue menu beside next.
+
 It's off until the host has an API key. To turn it on:
 
 ```bash

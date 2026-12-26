@@ -460,7 +460,7 @@ def test_the_viewer_has_one_next_through_a_chosen_queue(client):
     assert page.count("next &rsaquo;") == 1 and 'id="usebtn"' not in page and 'id="boxqbtn"' not in page
     for q in ('value="grid"', 'value="useful"', 'value="boxes"'):
         assert q in page[page.index('id="qsel"'):page.index('id="nextbtn"')]
-    assert "function advance(){if(mapQ())nextOnMap(); else if(qsel.value==='useful')nextUseful(); else if(qsel.value==='boxes')nextBoxToTag(); else nextUnlabelled();}" in page
+    assert "function advance(){if(askQ())nextInAskSet(); else if(mapQ())nextOnMap(); else if(qsel.value==='useful')nextUseful(); else if(qsel.value==='boxes')nextBoxToTag(); else nextUnlabelled();}" in page
     assert "$('#nextbtn').onclick=advance;" in page and "localStorage.setItem(QKEY,qsel.value)" in page
     vsec = page[page.index('class="vsec"'):page.index('id="boxtag"')]
     assert all(f'id="{b}"' in vsec for b in ("playbtn", "favbtn", "hidebtn", "boxbtn", "cliplink"))
