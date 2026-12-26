@@ -218,6 +218,11 @@ dialog .vmeta a{color:var(--accent);cursor:pointer}
 .askmeta{font-family:var(--mono);font-size:.66rem;color:var(--muted);margin-top:.35rem}
 .askgrid{margin-top:.6rem}
 .askgrid:empty{display:none}
+/* while an answer's visits are a result set, next/back walk only them: this says so, with its clear */
+.askset{font-family:var(--mono);font-size:.72rem;color:var(--muted);margin-top:.5rem;display:flex;gap:.5rem;align-items:center}
+.askset[hidden]{display:none}
+.askset button{font-family:var(--mono);font-size:.72rem;background:none;color:var(--accent);border:1px solid var(--accent);
+  border-radius:6px;padding:.1rem .55rem;cursor:pointer}
 .boxov{position:absolute;top:0;left:0;pointer-events:none;display:none}
 .boxov rect{fill:none;stroke:#ff3b30;stroke-width:2;vector-effect:non-scaling-stroke}
 .boxov text{fill:#ff3b30;font-family:var(--mono);font-size:3.2px;paint-order:stroke;
@@ -268,6 +273,8 @@ dialog .boxtag[hidden],.several[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hi
 <section id="view-feeds">
   <div class="askout">
     <div class="askans" id="askans"></div>
+    <div class="askset" id="askset" hidden><span id="asksetn"></span><button id="askclear"
+      title="end the result set: next and back go back to the queue picked before it">clear</button></div>
     <div class="grid askgrid" id="askgrid"></div>
     <div class="askmeta" id="askmeta"></div>
   </div>
@@ -372,6 +379,7 @@ dialog .boxtag[hidden],.several[hidden],.spin[hidden],.lblset[hidden],.boxbtn[hi
     <span class="saved" id="saved" aria-live="polite"></span>
     <span class="nextq" title="where a tag (or next) moves on to">
       <select id="qsel" aria-label="next from">
+        <option value="ask" id="qopt-ask" hidden disabled title="the visits the ask box shows, in its order, until you clear them">these results</option>
         <option value="grid">unlabelled in the grid</option>
         <option value="useful" id="qopt-useful" title="the untagged visits the tag model would learn most from: where it contradicts the log's name, then where it's least sure">most useful</option>
         <option value="boxes" id="qopt-boxes" title="visits you tagged real whose still has a box with no tag yet (narrowed to the camera filter)">boxes to tag</option>
@@ -623,11 +631,12 @@ async function visitsById(ids){const d=await (await fetch('/api/visits/by-id?ids
 async function askInit(){try{const d=await (await fetch('/api/ask')).json(); if(!d.enabled)return; ASKON=true;
   $('#askbox').classList.add('on'); $('#askq').placeholder='Ask about your cameras, or #15779 for a visit';
   $('#askbtn').textContent='ask'; askMeta(d.spent_today,d.cap);}catch(e){}}
-async function lookUpVisits(ids){$('#askans').className='askans'; $('#askgrid').innerHTML='';
+async function lookUpVisits(ids){$('#askans').className='askans'; $('#askgrid').innerHTML=''; clearAskSet(false);
   try{const v=await visitsById(ids), found=new Set(v.map(x=>String(x.id))), missing=ids.filter(i=>!found.has(i));
     $('#askans').textContent=!v.length?'no such visit':missing.length?'not found: '+missing.map(i=>'#'+i).join(' '):'';
     $('#askgrid').innerHTML=v.map(tileHTML).join('');
     $('#askgrid').querySelectorAll('.tile').forEach(t=>t.onclick=e=>{e.preventDefault();openVisit(t);});
+    if(v.length>1)setAskSet(); else clearAskSet(false);  // several numbers are a result set; one (a link) isn't
     if(v.length===1)openVisit($('#askgrid .tile'));}
   catch(e){$('#askans').className='askans err';$('#askans').textContent='network error: '+e;}}
 // /?visit=15779 (an alert's link) opens that visit, ready to tag
@@ -638,7 +647,7 @@ function askMeta(spent,cap,cost){$('#askmeta').textContent=(cost!=null?`this ans
 $('#askform').addEventListener('submit',async ev=>{ev.preventDefault(); const q=$('#askq').value.trim(); if(!q)return;
   const ids=visitIds(q); if(ids){await lookUpVisits(ids); return;}
   if(!ASKON){$('#askans').className='askans err'; $('#askans').textContent='asking isn’t set up here; #15779 looks up a visit'; return;}
-  $('#askbtn').disabled=true; $('#askans').className='askans'; $('#askans').textContent='looking…'; $('#askgrid').innerHTML='';
+  $('#askbtn').disabled=true; $('#askans').className='askans'; $('#askans').textContent='looking…'; $('#askgrid').innerHTML=''; clearAskSet(false);
   try{const res=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q})});
     const d=await res.json();
     if(!res.ok){$('#askans').className='askans err';$('#askans').textContent=d.error||'something went wrong';return;}
@@ -647,6 +656,7 @@ $('#askform').addEventListener('submit',async ev=>{ev.preventDefault(); const q=
     $('#askgrid').innerHTML=(d.visits||[]).filter(v=>v.has_thumbnail).map(tileHTML).join('');
     $('#askgrid').querySelectorAll('.tile').forEach(t=>t.onclick=e=>{e.preventDefault();openVisit(t);});
     $('#askans').querySelectorAll('.vref').forEach(a=>a.onclick=()=>{const t=$('#askgrid .tile[data-id="'+a.dataset.id+'"]');if(t)openVisit(t);});
+    setAskSet();  // the answer's visits are now what next and back walk
     askMeta(d.spent_today,d.cap,d.cost);
   }catch(e){$('#askans').className='askans err';$('#askans').textContent='network error: '+e;}
   finally{$('#askbtn').disabled=false;}});
@@ -725,14 +735,34 @@ function tileOf(id){return document.querySelector('#grid .tile[data-id="'+id+'"]
 // useful to tag, or the visits with boxes still to tag. A tag moves on through the same queue.
 const QKEY='ys.queue', qsel=$('#qsel');
 let MAPMODE='map';  // which map order opening a dot picks (remembered); the map queue itself needs the map loaded
-try{const q=localStorage.getItem(QKEY); if(q==='map'||q==='mapnear')MAPMODE=q; else if(q&&qsel.querySelector('option[value="'+q+'"]'))qsel.value=q;
+try{const q=localStorage.getItem(QKEY); if(q==='map'||q==='mapnear')MAPMODE=q; else if(q&&q!=='ask'&&qsel.querySelector('option[value="'+q+'"]'))qsel.value=q;
   const m=localStorage.getItem(QKEY+'.map'); if(m==='map'||m==='mapnear')MAPMODE=m;}catch(e){}
-qsel.onchange=()=>{if(mapQ())MAPMODE=qsel.value; try{localStorage.setItem(QKEY,qsel.value); if(mapQ())localStorage.setItem(QKEY+'.map',qsel.value);}catch(e){}};
-function advance(){if(mapQ())nextOnMap(); else if(qsel.value==='useful')nextUseful(); else if(qsel.value==='boxes')nextBoxToTag(); else nextUnlabelled();}
+qsel.onchange=()=>{markAskSet(); if(askQ())return; if(mapQ())MAPMODE=qsel.value; try{localStorage.setItem(QKEY,qsel.value); if(mapQ())localStorage.setItem(QKEY+'.map',qsel.value);}catch(e){}};
+function advance(){if(askQ())nextInAskSet(); else if(mapQ())nextOnMap(); else if(qsel.value==='useful')nextUseful(); else if(qsel.value==='boxes')nextBoxToTag(); else nextUnlabelled();}
 function nextUnlabelled(){const ts=[...document.querySelectorAll('#grid .tile')], i=ts.indexOf(tileOf(curVisit));
   const t=[...ts.slice(i+1),...ts.slice(0,Math.max(i,0))].find(x=>!x.dataset.verdict);
   if(t)openVisit(t); else queueDone('every visit in the grid is tagged'+
     (!$('#more').hidden&&!$('#morebtn').hidden?' — "load more" under it has older ones':''));}
+// An ask answer's visits (or several looked up by number) are a result set: while it's there, next
+// and back step through it, in the order shown, and nowhere else (a visit opened from the grid moves
+// on to the set's first). "clear" ends it, as does a new question or lookup, which replaces it; next
+// then walks the queue picked before it. Picking another queue beside next leaves the set to come back to.
+let ASKSET=null, PREQ='grid';  // the set's visit ids, in order; the queue picked before it
+const askQ=()=>qsel.value==='ask'&&!!ASKSET;
+const askTile=id=>document.querySelector('#askgrid .tile[data-id="'+id+'"]');
+function setAskSet(){const ids=[...document.querySelectorAll('#askgrid .tile')].map(t=>String(t.dataset.id));
+  if(!ids.length){clearAskSet(false); return;}
+  if(!ASKSET)PREQ=qsel.value; ASKSET=ids; const o=$('#qopt-ask'); o.hidden=o.disabled=false; qsel.value='ask'; markAskSet();}
+function clearAskSet(wipe){const o=$('#qopt-ask'); o.hidden=o.disabled=true; $('#askset').hidden=true;
+  if(wipe){$('#askans').className='askans'; $('#askans').textContent=''; $('#askgrid').innerHTML=''; $('#askq').value='';}
+  if(!ASKSET)return; ASKSET=null; if(qsel.value==='ask'){qsel.value=PREQ&&PREQ!=='ask'?PREQ:'grid'; refreshMapQ();} markBack();}
+function markAskSet(){if(!ASKSET)return; const n=ASKSET.length, i=ASKSET.indexOf(String(curVisit));
+  $('#qopt-ask').textContent='these results ('+(i>=0?(i+1)+' of ':'')+n+')';
+  $('#asksetn').textContent=askQ()?'next and back step through '+(n===1?'this result':'these '+n+' results')+' until you clear them'
+    :'these '+n+' results are kept beside next until you clear them';
+  $('#askset').hidden=false; markBack();}
+function nextInAskSet(){const i=ASKSET.indexOf(String(curVisit)), id=ASKSET[i+1], t=id&&askTile(id);
+  if(t)openVisit(t); else queueDone('that was the last of these results — clear them to go back to the feed');}
 // A queue with nothing left: close the viewer (the tag just set is kept) and say so on the page.
 function queueDone(msg){if($('#clip').open)$('#clip').close(); const n=$('#qdone'); n.textContent=msg; n.hidden=false;
   clearTimeout(queueDone.t); queueDone.t=setTimeout(()=>n.hidden=true,8000);}
@@ -825,7 +855,7 @@ async function extendMoment(side){if(!labelEditable)return; await saveNote(); co
 async function showMoment(ids,open){try{const v=await visitsById(ids.map(String));
   v.sort((a,b)=>(a.started||'').localeCompare(b.started||''));
   $('#askans').className='askans'; $('#askans').textContent='one note, '+v.length+' visits';
-  $('#askgrid').innerHTML=v.map(tileHTML).join('');
+  $('#askgrid').innerHTML=v.map(tileHTML).join(''); clearAskSet(false);
   $('#askgrid').querySelectorAll('.tile').forEach(t=>t.onclick=e=>{e.preventDefault();openVisit(t);});
   const t=$('#askgrid .tile[data-id="'+open+'"]'); if(t)openVisit(t);}catch(e){}}
 $('#notebtn').onclick=openNote;
@@ -847,8 +877,10 @@ function viaOf(t){return t.closest('#mapgrid')?'map':t.closest('#queuegrid')?QVI
 // Back: the visits left, most recent last, each as its tile and where it was opened from. Going back
 // reopens it (from the grid or map if it's still there) without changing which queue next walks.
 const BACK=[]; let LEFT=null, goingBack=false;
-function markBack(){$('#backbtn').disabled=!BACK.length;}
-function goBack(){const p=BACK.pop(); if(!p)return; goingBack=true;
+function markBack(){const i=askQ()?ASKSET.indexOf(String(curVisit)):-1; $('#backbtn').disabled=i>=0?i===0:!BACK.length;}
+function goBack(){const i=askQ()?ASKSET.indexOf(String(curVisit)):-1;
+  if(i>=0){const t=i>0&&askTile(ASKSET[i-1]); if(t)openVisit(t); return;}  // in a result set: the one before, in its order
+  const p=BACK.pop(); if(!p)return; goingBack=true;
   try{const g=document.querySelector('#grid .tile[data-id="'+p.id+'"]');
     if(g)openVisit(g);
     else if(p.map&&MAPV[p.id])openMapDot(p.id);
@@ -858,9 +890,10 @@ function openVisit(t){const id=t.dataset.id; $('#qdone').hidden=true;
   if(!goingBack&&LEFT&&String(LEFT.id)!==String(id)){BACK.push(LEFT); if(BACK.length>50)BACK.shift();}
   LEFT={id, html:t.outerHTML, map:!!t.closest('#mapgrid')}; markBack(); curVisit=id; VIA=viaOf(t); AT=VIA==='link'?LINKED_AT:null; curClip=t.dataset.clip==='1'; markHidden(t); NOTEOPEN=false; markFav(t); markNote(t);
   if(t.closest('#mapgrid')){MAPSEEN.add(String(id)); if(!mapQ()&&!goingBack)qsel.value=MAPMODE;}  // from the map: next walks the map
+  else if(t.closest('#askgrid')&&ASKSET&&!goingBack)qsel.value='ask';  // a result's tile: next walks the results
   else if(mapQ()&&!goingBack)qsel.value='grid';
   document.querySelectorAll('.mdot.cur').forEach(d=>d.classList.remove('cur'));
-  const dot=document.querySelector('.mdot[data-id="'+id+'"]'); if(dot)dot.classList.add('cur'); refreshMapQ();
+  const dot=document.querySelector('.mdot[data-id="'+id+'"]'); if(dot)dot.classList.add('cur'); refreshMapQ(); markAskSet(); markBack();
   loadSuggestion(id);
   boxData=null; selBox=null; naming=false; savedName=''; ARMED=null; mode='image'; boxesOn=true; stillFB=false; resetZoom(); $('#boxtag').hidden=true;
   const img=$('#still'), vid=$('#clip video');
@@ -987,6 +1020,7 @@ async function refreshUseful(){try{const cam=$('#camera').value;
 async function nextUseful(){await refreshUseful(); const v=USEQ.find(x=>String(x.id)!==String(curVisit));
   if(!v){queueDone('nothing left in the most-useful queue'); return;}
   QVIA='queue'; const g=$('#queuegrid'); g.innerHTML=tileHTML(v); openVisit(g.querySelector('.tile'));}
+$('#askclear').onclick=()=>clearAskSet(true);
 $('#uselink').onclick=e=>{e.preventDefault(); curVisit=null; qsel.value='useful'; qsel.onchange(); nextUseful();};
 // a click (not a drag) on the still picks the smallest box under it, with a little slack for tiny boxes
 (function(){let down=null; const st=$('#stage');
