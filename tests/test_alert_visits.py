@@ -113,3 +113,30 @@ def test_a_visit_that_set_off_an_alert_is_not_hidden_by_the_gate_or_the_tag_mode
     for v in (quiet, alerted):
         CameraWorker._visit_closed(worker, v)
     assert quiet.suppressed == "low_conf" and alerted.suppressed is None and judged == []
+
+
+def test_a_sent_alert_is_recorded_and_an_area_switched_off_sends_nothing(tmp_path):
+    from camera_mcp.monitor import Analyzer
+    from camera_mcp.store import Store
+    from camera_mcp.zones import AlertArea
+
+    class Fake:
+        def maybe_area_alert(self, camera, area, label, t, photo=None, visit=None):
+            return True
+
+        def maybe_alert(self, camera, species, t, photo=None, visit=None):
+            return species == "cat"
+
+    store = Store(tmp_path / "monitor.db")
+    tr = VisitTracker("west_alley")
+    cat = det(TRUNK, "cat", "domestic cat")
+    tr.feed(1.0, [cat])
+    tr.open["cat"].db_id = 7
+    analyzer = Analyzer.__new__(Analyzer)
+    analyzer.alerter = Fake()
+    area = AlertArea((0.0, 0.2, 0.2, 0.4), "cat on the fence", 0.0)
+    cam = Camera("west_alley", "rtsp://x", alert=(area, AlertArea((0.0, 0.2, 0.2, 0.4), "rat on the roof", off=True)))
+    analyzer._alert(cam, 1.0, np.zeros((36, 64, 3), np.uint8), [cat], dict(tr.open), None, dict(tr.placed), store)
+    rows = store._db.execute("SELECT camera, kind, name, label, visit_id FROM alerts_sent ORDER BY kind").fetchall()
+    assert rows == [("west_alley", "area", "cat on the fence", "domestic cat", 7),
+                    ("west_alley", "species", "cat", "domestic cat", 7)]  # nothing from the area that's off

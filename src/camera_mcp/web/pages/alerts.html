@@ -1,0 +1,90 @@
+<!-- Copyright (c) 2026 Eric Cooper. -->
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Alerts &middot; Yard Sentry</title>
+<style>
+:root{--paper:#f5f4ef;--frame:#fff;--ink:#2c2b27;--muted:#6d6a60;--line:#d3d0c6;--chrome:#eceae2;
+  --accent:#5b6b8c;--accent-soft:#dde3ee;--good:#4f7a52;--warn:#a5514a;--alert:#9c3d7a;
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#12141a;--frame:#191c22;
+  --ink:#d6d9e0;--muted:#868b95;--line:#353a45;--chrome:#20242c;--accent:#8fa6cf;--accent-soft:#28324a;
+  --good:#7fae82;--warn:#d98b83;--alert:#d58bbd;}}
+*{box-sizing:border-box}body{background:var(--paper);color:var(--ink);font-family:var(--sans);
+  margin:0;line-height:1.5;-webkit-font-smoothing:antialiased}
+.wrap{max-width:900px;margin:0 auto;padding:1.4rem 20px 3rem}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;margin-bottom:1rem}
+.brand{font-family:var(--mono);font-weight:600;font-size:1.2rem}
+.tabs{display:flex;gap:1rem;flex:1;margin-left:1.3rem;flex-wrap:wrap}
+.tabs a{font-family:var(--mono);font-size:.82rem;color:var(--muted);text-decoration:none;letter-spacing:.02em;padding:.1rem 0;border-bottom:2px solid transparent}
+.tabs a.active{color:var(--accent);border-bottom-color:var(--accent)}
+.tabs a:hover{color:var(--ink)}
+.note{color:var(--muted);font-size:.85rem;margin:0 0 1rem}
+.card{background:var(--frame);border:1px solid var(--line);border-radius:10px;padding:.9rem 1rem;margin-bottom:.8rem}
+.card.off{opacity:.6}
+.head{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+.name{font-weight:600;font-size:1.02rem;flex:1;min-width:10rem}
+.kind{font-family:var(--mono);font-size:.7rem;color:#fff;background:var(--accent);border-radius:5px;padding:.05rem .4rem;text-transform:uppercase}
+.kind.area{background:var(--alert)}
+.where,.stats{font-family:var(--mono);font-size:.78rem;color:var(--muted)}
+.stats{margin:.35rem 0 .2rem}.stats b{color:var(--ink)}
+.as{display:flex;gap:.35rem;flex-wrap:wrap;margin:.3rem 0}
+.as span{font-family:var(--mono);font-size:.74rem;border:1px solid var(--line);border-radius:6px;padding:.05rem .45rem}
+.as span.hit{border-color:var(--good);color:var(--good)} .as span.false{border-color:var(--warn);color:var(--warn)}
+details{margin-top:.3rem}summary{cursor:pointer;font-family:var(--mono);font-size:.76rem;color:var(--muted)}
+ul.recent{list-style:none;margin:.3rem 0 0;padding:0;font-family:var(--mono);font-size:.76rem}
+ul.recent li{padding:.15rem 0;border-top:1px dashed var(--line)}
+ul.recent a{color:var(--accent)}
+.switch{display:flex;align-items:center;gap:.4rem;font-family:var(--mono);font-size:.8rem;cursor:pointer;
+  min-height:44px;padding:0 .2rem}  /* a thumb-sized tap target */
+.switch input{width:1.3rem;height:1.3rem}
+.ro{font-family:var(--mono);font-size:.72rem;color:var(--muted)}
+#status{font-family:var(--mono);font-size:.78rem;color:var(--muted);min-height:1.2rem}
+#status.err{color:var(--warn)}
+</style></head><body><div class="wrap">
+<div class="bar"><div class="brand">&#129437; Yard Sentry</div>
+  <nav class="tabs"><a href="/">feeds</a><a href="/analytics">analytics</a><a href="/map">map</a>
+    <a href="/zones">zones</a><a href="/alerts" class="active">alerts</a></nav></div>
+<p class="note" id="intro">Every real-time alert: what it sent in the last <span id="days">14</span> days and what you tagged those visits as.
+  Alert areas are drawn and tuned on the <a href="/zones">zones</a> page; switching one off here keeps it as drawn. Species alerts are set in the camera YAML (<code>site.alert_species</code>) for now.</p>
+<div id="status"></div>
+<div id="list"></div>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when=t=>new Date(t).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+function status(msg,err){const s=$('#status');s.textContent=msg||'';s.className=err?'err':'';}
+// Does a tag answer what this alert is for? A species alert's own name (cat, owls); an area has no
+// target, so nothing is marked.
+const hit=(a,name)=>a.kind==='species'&&name&&(name===a.name||name.replace(/s$/,'')===a.name.replace(/s$/,''));
+function card(a){
+  const as=a.tagged_as.map(([n,c])=>`<span class="${n==='false'?'false':hit(a,n)?'hit':''}">${esc(n)} ${c}</span>`).join('');
+  const rec=a.recent.map(r=>`<li>${esc(when(r.at))} &middot; ${esc(r.camera)} &middot; called ${esc(r.label)}`+
+    (r.verdict?` &middot; tagged ${esc(r.verdict==='false'?'false':(r.tagged||r.verdict))}`:' &middot; not tagged')+
+    (r.visit!=null?` &middot; <a href="/?visit=${r.visit}&at=${encodeURIComponent(r.at)}">open</a>`:'')+'</li>').join('');
+  const sw=a.kind==='area'?(a.editable?`<label class="switch"><input type="checkbox" data-cam="${esc(a.camera)}" data-name="${esc(a.name)}" ${a.off?'':'checked'}>${a.off?'off':'on'}</label>`
+    :`<span class="ro">${a.off?'off':'on'} (read-only)</span>`):'<span class="ro">on &middot; set in YAML</span>';
+  const extra=a.kind==='area'?` &middot; min size ${a.min_size||0} &middot; never for: ${a.skip.length?esc(a.skip.join(', ')):'nothing'}`:'';
+  return `<div class="card${a.off?' off':''}"><div class="head"><span class="kind ${a.kind}">${a.kind}</span>`+
+    `<span class="name">${esc(a.name)}</span>${sw}</div>`+
+    `<div class="where">${esc(a.where)}${extra}</div>`+
+    `<div class="stats"><b>${a.sent}</b> sent on <b>${a.visits}</b> visit${a.visits===1?'':'s'} &middot; <b>${a.tagged}</b> tagged</div>`+
+    (as?`<div class="as">${as}</div>`:'')+
+    (rec?`<details><summary>latest ${a.recent.length}</summary><ul class="recent">${rec}</ul></details>`:'')+'</div>';}
+async function load(){
+  let d;
+  try{const r=await fetch('/api/alerts');d=await r.json();if(!r.ok)throw new Error(d.error||r.status);}
+  catch(e){status('could not load alerts: '+e.message,true);return;}
+  $('#days').textContent=d.days;
+  $('#list').innerHTML=d.alerts.length?d.alerts.map(card).join(''):'<p class="note">No alerts are set.</p>';
+  document.querySelectorAll('.switch input').forEach(inp=>inp.onchange=()=>toggle(inp));}
+async function toggle(inp){
+  const off=!inp.checked;inp.disabled=true;status((off?'switching off ':'switching on ')+inp.dataset.name+'…');
+  try{const r=await fetch(`/api/alerts/area/${encodeURIComponent(inp.dataset.cam)}/${encodeURIComponent(inp.dataset.name)}`,
+      {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({off})});
+    const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
+    status(`${inp.dataset.name} is ${off?'off':'on'}`+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
+  catch(e){inp.checked=off;status('could not save: '+e.message,true);}
+  inp.disabled=false;load();}
+load();
+</script></body></html>

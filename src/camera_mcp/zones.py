@@ -166,6 +166,7 @@ class AlertArea:
     name: str = "alert area"  # starts the text: "cat on fence: animal at west_alley, 9:02am"
     min_size: float = 0.0
     skip: tuple[str, ...] = ()
+    off: bool = False  # switched off on the Alerts page: kept as drawn, sends nothing
 
     def holds(self, cx: float, cy: float, w: float, h: float) -> bool:
         return max(w, h) >= self.min_size and shape_contains(self.shape, cx, cy)
@@ -173,7 +174,8 @@ class AlertArea:
 
 def parse_alerts(value, where: str) -> tuple[AlertArea, ...]:
     """A list of alert areas, each {"rect": [x, y, w, h]} or {"poly": [[x, y], ...]}, with an optional
-    "name", "min_size" (0..1, a fraction of the frame) and "skip" (labels or groups that never alert)."""
+    "name", "min_size" (0..1, a fraction of the frame), "skip" (labels or groups that never alert) and
+    "off" (true: kept, but sends nothing)."""
     if value is None:
         return ()
     if not isinstance(value, list) or not all(isinstance(z, dict) for z in value):
@@ -184,8 +186,10 @@ def parse_alerts(value, where: str) -> tuple[AlertArea, ...]:
         skip = z.get("skip") or []
         if not isinstance(skip, list) or not all(isinstance(s, str) for s in skip):
             raise ConfigError(f"{where}: alert skip must be a list of labels or groups")
+        if not isinstance(z.get("off", False), bool):
+            raise ConfigError(f"{where}: alert off must be true or false")
         out.append(AlertArea(shape, str(z.get("name") or "alert area").strip(), _size(z, "min_size", where),
-                             tuple(s.strip().lower() for s in skip if s.strip())))
+                             tuple(s.strip().lower() for s in skip if s.strip()), bool(z.get("off", False))))
     return tuple(out)
 
 
@@ -195,19 +199,21 @@ def alert_json(area: AlertArea) -> dict:
     if area.min_size:
         out["min_size"] = area.min_size
     out["skip"] = list(area.skip)
+    if area.off:
+        out["off"] = True
     return out
 
 
 def alert_hits(camera: Camera, detections) -> list[tuple[AlertArea, object]]:
     """(area, detection) for each detection that sets off one of the camera's alert areas. Boxes are
     fractions of the analysis frame (the roi crop); areas, like zones, are fractions of the full frame."""
-    if not camera.alert:
+    if not any(not a.off for a in camera.alert):
         return []
     hits = []
     for d in detections:
         x, y, w, h = frame_box(camera, d.box)
         for area in camera.alert:
-            if (d.label.name.lower() not in area.skip and d.key.lower() not in area.skip
+            if (not area.off and d.label.name.lower() not in area.skip and d.key.lower() not in area.skip
                     and area.holds(x + w / 2, y + h / 2, w, h)):
                 hits.append((area, d))
     return hits

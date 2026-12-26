@@ -98,7 +98,7 @@ button:disabled{opacity:.5;cursor:default}
 </style></head><body><div class="wrap">
 <div class="bar"><div class="brand"><a href="/">&#129437; Yard Sentry</a></div>
   <nav class="tabs"><a href="/">feeds</a><a href="/analytics">analytics</a><a href="/map">map</a>
-    <a href="/zones" class="active">zones</a></nav></div>
+    <a href="/zones" class="active">zones</a><a href="/alerts">alerts</a></nav></div>
 <div class="row">
   <select id="camera"></select>
   <div class="tools">
@@ -354,7 +354,7 @@ function loadCam(n){name=n;const c=all[n];
   zones={roi:c.roi?c.roi.slice():null,motion_roi:asList(c.motion_roi).map(copy),
     motion_mask:(c.motion_mask||[]).map(copy),
     exclude:(c.exclude||[]).map(z=>({shape:z.poly?{poly:z.poly.map(p=>p.slice())}:z.rect.slice(),mode:z.mode,min_size:z.min_size||0,max_size:z.max_size||0})),
-    alert:(c.alert||[]).map(a=>({shape:a.poly?{poly:a.poly.map(p=>p.slice())}:a.rect.slice(),name:a.name,min_size:a.min_size||0,skip:(a.skip||[]).slice()}))};
+    alert:(c.alert||[]).map(a=>({shape:a.poly?{poly:a.poly.map(p=>p.slice())}:a.rect.slice(),name:a.name,min_size:a.min_size||0,skip:(a.skip||[]).slice(),off:!!a.off}))};
   draft=null;drag=null;newShot();zs=1;tx=0;ty=0;render();status('');}
 // A new snapshot: the old one (maybe another camera's) is hidden until this one is in, or fails.
 function newShot(){const st=$('#stage'); st.dataset.cam=name; st.classList.remove('noshot'); st.classList.add('loading');
@@ -363,7 +363,7 @@ function payload(){return {roi:zones.roi,motion_roi:zones.motion_roi,motion_mask
   exclude:zones.exclude.map(z=>Object.assign(isPoly(z.shape)?{poly:z.shape.poly,mode:z.mode}:{rect:z.shape,mode:z.mode},
     z.min_size?{min_size:z.min_size}:{},z.max_size?{max_size:z.max_size}:{})),
   alert:zones.alert.map(a=>Object.assign(isPoly(a.shape)?{poly:a.shape.poly}:{rect:a.shape},
-    {name:a.name,skip:a.skip},a.min_size?{min_size:a.min_size}:{}))};}
+    {name:a.name,skip:a.skip},a.min_size?{min_size:a.min_size}:{},a.off?{off:true}:{}))};}
 $('#shot').onerror=()=>{$('#stage').classList.remove('loading');$('#stage').classList.add('noshot');};
 $('#shot').onload=()=>$('#stage').classList.remove('noshot','loading');
 $('#camera').onchange=()=>loadCam($('#camera').value);

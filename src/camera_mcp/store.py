@@ -131,6 +131,16 @@ CREATE TABLE IF NOT EXISTS analysis_camera_stats (  -- the same sample, split pe
   infer_seconds  REAL NOT NULL,     -- this camera's analysis time in the interval
   PRIMARY KEY (at, camera)
 );
+
+CREATE TABLE IF NOT EXISTS alerts_sent (  -- every real-time alert that went out (alerts.py), for the Alerts page
+  at          TEXT NOT NULL,       -- the sighting's time (UTC ISO), as the alert's text gives it
+  camera      TEXT NOT NULL,
+  kind        TEXT NOT NULL,       -- 'species' or 'area'
+  name        TEXT NOT NULL,       -- the species/group alerted on, or the alert area's name
+  label       TEXT NOT NULL,       -- what the detector called it then
+  visit_id    INTEGER              -- the visit it links to, if any
+);
+CREATE INDEX IF NOT EXISTS alerts_sent_at ON alerts_sent (at);
 """
 
 # Columns added after the first release, added to an existing database when it's opened.
@@ -272,6 +282,14 @@ class Store:
                 (camera, iso(start), iso(end), peak, frames, clip),
             )
             return int(cur.lastrowid)
+
+    def add_alert(self, t: float, camera: str, kind: str, name: str, label: str, visit_id: int | None) -> None:
+        """Record a real-time alert that went out (kind 'species' or 'area'), for the Alerts page."""
+        if kind not in ("species", "area"):
+            raise ValueError(f"unknown alert kind {kind!r}")
+        with self._lock:
+            self._db.execute("INSERT INTO alerts_sent (at, camera, kind, name, label, visit_id) VALUES (?, ?, ?, ?, ?, ?)",
+                             (iso(t), camera, kind, name, label, visit_id))
 
     def add_swoop(self, camera: str, start: float, end: float, frames: int, *, clip: str | None,
                   clip_start: float | None = None, thumbnail: str | None = None, still: str | None = None,
