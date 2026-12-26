@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-25_
+_Last updated: 2026-12-26_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -391,7 +391,7 @@ Any visit can be shown or hidden by hand from the viewer (**show** / **hide**), 
 by the gate or a zone. Zones apply to new visits. In `zones.json` the modes are `ignore` and
 `hide_unrecognized` (the earlier `all` / `unnamed` are still read).
 
-**Alert areas.** `alert_species: [coyote, owls, …]` under `site:` texts `SMS_ALERT_TO` the first
+**Alert areas.** `alert_species: [coyote, owls, …]` under `site:` (or the Alerts page, below) texts `SMS_ALERT_TO` the first
 time one of those is seen on any camera, then stays quiet for 5 minutes per species. That only
 works when the label is right, and labels on small or partly hidden animals often aren't: a cat on
 a fence can be logged as a bird, a rodent, an animal or even a person. An **alert area** goes by
@@ -409,7 +409,10 @@ the same mail settings and `SMS_ALERT_TO`. In `zones.json` they're under `alert`
 last 14 days and what you tagged those visits as (`64 sent · cat 6, doves/pigeons 5, false 3`), so
 you can see which alert is mostly wrong. An alert area can be switched off there: it stays as drawn
 (`"off": true`) and sends nothing until it's switched back on, which restarts the monitor as a zones
-save does. Species alerts are still set in the YAML. The monitor records each alert it sends
+save does. **Species alerts** are edited there too: add one for any group (cat, owls, fox, …),
+switch it off, or pick the cameras it watches (none picked: every camera), so a "cat" alert can skip
+a camera where squirrels keep getting called cats. They're saved in `data/alerts.json`; until the
+page first saves, `alert_species` in the YAML are the alerts, on every camera. The monitor records each alert it sends
 (table `alerts_sent`), so the counts start from when it first ran with this.
 
 Every alert links the visit its box was filed in, and that visit stays shown: the unnamed-visit

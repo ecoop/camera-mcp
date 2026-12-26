@@ -1,7 +1,8 @@
 # Copyright (c) 2026 Eric Cooper.
-"""The Alerts page's API: every real-time alert (the site's alert species and each camera's alert
-areas), what each sent over the last DAYS and what those visits were tagged as, and an on/off switch
-for alert areas that keeps the area as drawn (zones.AlertArea.off)."""
+"""The Alerts page's API: every real-time alert (the species alerts and each camera's alert areas),
+what each sent over the last DAYS and what those visits were tagged as; an on/off switch for alert
+areas that keeps the area as drawn (zones.AlertArea.off); and the species alerts' editor: add one,
+switch it off, pick its cameras, remove it (alertrules, data/alerts.json)."""
 
 from __future__ import annotations
 
@@ -14,9 +15,11 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from camera_mcp.alertrules import SpeciesAlert, alert_names, load_species_alerts, save_species_alerts
 from camera_mcp.config import find_camera
+from camera_mcp.errors import ConfigError
 from camera_mcp.times import iso
-from camera_mcp.web.context import Context
+from camera_mcp.web.context import Context, to_thread
 from camera_mcp.zones import alert_json, load_zone_overlay, save_zone_overlay
 
 DAYS = 14  # the window each alert's counts cover
@@ -42,17 +45,85 @@ def routes(ctx: Context) -> list[Route]:
         sent = ctx.query(ctx.history.alerts_sent, since)
         sent = [] if isinstance(sent, Response) else sent
         out = []
-        for species in (ctx.site.alert_species if ctx.site else ()):
-            mine = [a for a in sent if a["kind"] == "species" and a["name"] == species]
-            out.append({"kind": "species", "name": species, "camera": None, "off": False, "editable": False,
-                        "where": "every camera", **summarize(mine)})
+        try:
+            rules = species_alerts()
+        except ConfigError as e:
+            return JSONResponse({"error": str(e)}, status_code=500)
+        for rule in rules:
+            mine = [a for a in sent if a["kind"] == "species" and a["name"] == rule.name]
+            out.append({"kind": "species", "name": rule.name, "camera": None, "off": rule.off,
+                        "editable": ctx.editable, "cameras": list(rule.cameras),
+                        "where": ", ".join(rule.cameras) if rule.cameras else "every camera", **summarize(mine)})
         for cam in ctx.cameras.values():
             for area in cam.alert:
                 mine = [a for a in sent if a["kind"] == "area" and a["camera"] == cam.name and a["name"] == area.name]
                 out.append({"kind": "area", "name": area.name, "camera": cam.name, "off": area.off,
                             "editable": ctx.editable, "where": f"an area on {cam.name}",
                             "min_size": area.min_size, "skip": list(area.skip), **summarize(mine)})
-        return JSONResponse({"days": DAYS, "editable": ctx.editable, "alerts": out})
+        return JSONResponse({"days": DAYS, "editable": ctx.editable, "alerts": out,
+                             "choices": list(alert_names()),
+                             "camera_names": [c.name for c in ctx.cameras.values() if c.enabled]})
+
+    def species_alerts() -> tuple[SpeciesAlert, ...]:
+        return load_species_alerts(ctx.data_dir, ctx.site.alert_species if ctx.site else ())
+
+    def save_and_reload(rules) -> JSONResponse:
+        from camera_mcp.web.zones import _reload_monitor
+        try:
+            save_species_alerts(ctx.data_dir, rules)
+            load_species_alerts(ctx.data_dir)  # re-validate the file as written
+        except (OSError, ConfigError) as e:
+            return JSONResponse({"error": f"could not save: {e}"}, status_code=500)
+        reloaded, detail = _reload_monitor()
+        return JSONResponse({"ok": True, "reloaded": reloaded, "reload_detail": detail,
+                             "species": [r.name for r in rules]})
+
+    async def api_species_alert_set(request: Request) -> JSONResponse:
+        """Add or change one species alert ({"name", "off"?, "cameras"?: [...]}, empty cameras: every
+        camera); fields left out keep their value. Saves data/alerts.json (the first save copies the
+        YAML's alerts into it) and restarts the monitor so it takes effect."""
+        if not ctx.editable:
+            return JSONResponse({"error": "editing is disabled (CAMERA_MCP_WEB_READONLY)"}, status_code=403)
+        try:
+            body = await request.json()
+        except (ValueError, json.JSONDecodeError):
+            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": 'send {"name", "off", "cameras"}'}, status_code=400)
+        name = str(body.get("name") or "").strip().lower()
+        if name not in alert_names():
+            return JSONResponse({"error": f"{name!r} isn't a group a species alert can be for"}, status_code=400)
+        if "off" in body and not isinstance(body["off"], bool):
+            return JSONResponse({"error": "off must be true or false"}, status_code=400)
+        cameras = body.get("cameras")
+        if cameras is not None:
+            if not isinstance(cameras, list) or not all(isinstance(c, str) for c in cameras):
+                return JSONResponse({"error": "cameras must be a list of camera names"}, status_code=400)
+            found = [find_camera(ctx.cameras, c) for c in cameras]
+            if None in found:
+                return JSONResponse({"error": f"unknown camera in {cameras!r}"}, status_code=400)
+            cameras = tuple(dict.fromkeys(c.name for c in found))
+        try:
+            rules = list(species_alerts())
+        except ConfigError as e:
+            return JSONResponse({"error": str(e)}, status_code=500)
+        old = next((r for r in rules if r.name == name), None)
+        new = SpeciesAlert(name, body.get("off", old.off if old else False),
+                           cameras if cameras is not None else (old.cameras if old else ()))
+        rules = [new if r.name == name else r for r in rules] if old else [*rules, new]
+        return await to_thread(save_and_reload, rules)  # the monitor restart waits on launchctl
+
+    def api_species_alert_delete(request: Request) -> JSONResponse:
+        if not ctx.editable:
+            return JSONResponse({"error": "editing is disabled (CAMERA_MCP_WEB_READONLY)"}, status_code=403)
+        name = request.path_params["name"].strip().lower()
+        try:
+            rules = list(species_alerts())
+        except ConfigError as e:
+            return JSONResponse({"error": str(e)}, status_code=500)
+        if not any(r.name == name for r in rules):
+            return JSONResponse({"error": f"there's no species alert for {name!r}"}, status_code=404)
+        return save_and_reload([r for r in rules if r.name != name])
 
     async def api_alert_area_set(request: Request) -> JSONResponse:
         """Switch one alert area on or off ({"off": true|false}), keeping its shape and settings, then
@@ -95,4 +166,6 @@ def routes(ctx: Context) -> list[Route]:
     return [
         Route("/api/alerts", api_alerts),
         Route("/api/alerts/area/{camera}/{name}", api_alert_area_set, methods=["POST"]),
+        Route("/api/alerts/species", api_species_alert_set, methods=["POST"]),
+        Route("/api/alerts/species/{name:path}", api_species_alert_delete, methods=["DELETE"]),
     ]

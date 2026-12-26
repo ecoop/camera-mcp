@@ -1103,13 +1103,16 @@ def main(argv: list[str] | None = None) -> None:
     site = load_site(args.config)
     monitor = Monitor(chosen, args.data_dir, detector, tz=site.tz())
     areas = [f"{c.name}: {a.name}" for c in chosen for a in c.alert if not a.off]
-    if monitor.analyzer is not None and (site.alert_species or areas):  # real-time alerts (email, push)
+    from camera_mcp.alertrules import load_species_alerts
+    species = [r for r in load_species_alerts(args.data_dir, site.alert_species) if not r.off]
+    if monitor.analyzer is not None and (species or areas):  # real-time alerts (email, push)
         from camera_mcp.mailer import alert_recipient, email_settings, web_url
         from camera_mcp.push import push_settings
-        alerter = Alerter(site.alert_species, email_settings(), alert_recipient(), site.tz(), web_url(),
+        alerter = Alerter(species, email_settings(), alert_recipient(), site.tz(), web_url(),
                           push=push_settings())
         monitor.analyzer.alerter = alerter
-        what = ", ".join([*site.alert_species, *(f"alert area {a}" for a in areas)])
+        what = ", ".join([*(r.name + (f" ({'/'.join(r.cameras)})" if r.cameras else "") for r in species),
+                          *(f"alert area {a}" for a in areas)])
         if alerter.active:
             to = [*([alerter.recipient] if alerter.emails else []), *(["ntfy push"] if alerter.push else [])]
             log.info("alerts on for %s -> %s", what, ", ".join(to))  # not the topic: it's the secret
