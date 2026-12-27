@@ -50,8 +50,8 @@ def email_settings() -> dict[str, str] | None:
 
 
 def alert_recipient() -> str | None:
-    """The address real-time alerts go to (SMS_ALERT_TO) — an email->SMS gateway like
-    15551234567@txt.att.net — from the credentials file or the environment. None if unset."""
+    """The address real-time alerts go to (SMS_ALERT_TO) — a plain email address or an
+    email->SMS gateway like 15551234567@vtext.com — from the credentials file or the environment. None if unset."""
     merged = {**read_credentials_file(), **os.environ}
     return merged.get("SMS_ALERT_TO") or None
 
