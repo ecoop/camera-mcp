@@ -140,3 +140,51 @@ def test_a_sent_alert_is_recorded_and_an_area_switched_off_sends_nothing(tmp_pat
     rows = store._db.execute("SELECT camera, kind, name, label, visit_id FROM alerts_sent ORDER BY kind").fetchall()
     assert rows == [("west_alley", "area", "cat on the fence", "domestic cat", 7),
                     ("west_alley", "species", "cat", "domestic cat", 7)]  # nothing from the area that's off
+
+
+def test_an_area_alert_is_sized_by_its_biggest_box_in_the_area_at_the_alert():
+    from camera_mcp.web.alerts import alert_box_size
+    area = (0.0, 0.0, 0.5, 0.5)
+    frames = {"frames": [
+        {"ts": "2026-12-27T10:00:00Z", "boxes": [{"x": 0.1, "y": 0.1, "w": 0.30, "h": 0.1}]},
+        {"ts": "2026-12-27T10:00:05Z", "boxes": [{"x": 0.1, "y": 0.1, "w": 0.06, "h": 0.14},   # in: 0.14
+                                                 {"x": 0.7, "y": 0.7, "w": 0.25, "h": 0.25}]},  # outside the area
+    ]}
+    assert alert_box_size(frames, "2026-12-27T10:00:04Z", area) == 0.14  # the frame nearest the alert
+    assert alert_box_size(frames, "2026-12-27T09:59:59Z", area) == 0.3
+    assert alert_box_size({"frames": []}, "2026-12-27T10:00:00Z", area) is None
+    assert alert_box_size(frames, "2026-12-27T10:00:05Z", (0.9, 0.0, 0.1, 0.1)) is None  # redrawn since
+
+
+def test_the_zones_page_gets_each_alert_areas_box_sizes_and_tags(tmp_path):
+    import json
+    from datetime import datetime, timezone
+
+    from starlette import testclient
+
+    from camera_mcp.store import Store
+    from camera_mcp.web import build_app
+    from camera_mcp.zones import AlertArea
+
+    store = Store(tmp_path / "monitor.db")
+    now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    for vid, (w, verdict, species) in enumerate([(0.15, "real", None), (0.10, "wrong_species", "doves/pigeons"),
+                                                  (0.13, None, None)], start=1):
+        store._db.execute("INSERT INTO visits (id, camera, started_at, ended_at, label, taxonomy, grp, score, frames,"
+                          " max_count, model, roi) VALUES (?, 'alley', ?, ?, 'cat', '', 'cat', 0.9, 1, 1, 'm', ?)",
+                          (vid, now, now, json.dumps([0.0, 0.5, 1.0, 0.5])))  # boxes are fractions of the lower half
+        store._db.execute("INSERT INTO visit_frames VALUES (?, ?, 'cat', '', 0.9, ?)",
+                          (vid, now, json.dumps([{"conf": 0.8, "bbox": [0.1, 0.1, w, w]}])))
+        store.add_alert(datetime.now(timezone.utc).timestamp(), "alley", "area", "cat on the fence", "cat", vid)
+        store._db.execute("UPDATE alerts_sent SET at = ? WHERE visit_id = ?", (now, vid))
+        if verdict:
+            store._db.execute("INSERT INTO visit_labels (visit_id, verdict, at, species) VALUES (?, ?, ?, ?)",
+                              (vid, verdict, now, species))
+    store._db.commit()
+    area = AlertArea((0.0, 0.5, 0.5, 0.5), "cat on the fence", 0.12)
+    cam = Camera("alley", "rtsp://x", alert=(area,))
+    c = testclient.TestClient(build_app({"alley": cam}, tmp_path, None))
+    d = c.get("/api/alerts/sizes/alley").json()
+    dots = sorted(d["areas"]["cat on the fence"], key=lambda x: x["visit"])
+    assert [(x["size"], x["tag"]) for x in dots] == [(0.15, "cat"), (0.10, "doves/pigeons"), (0.13, None)]
+    assert c.get("/api/alerts/sizes/nowhere").status_code == 404
