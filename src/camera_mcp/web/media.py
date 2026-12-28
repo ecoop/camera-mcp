@@ -14,7 +14,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from camera_mcp.alerts import alert_frame
+from camera_mcp.alerts import alert_frame, any_alert_frame
 from camera_mcp.capture import CaptureError, grab_any
 from camera_mcp.config import find_camera
 from camera_mcp.history import HistoryError
@@ -64,10 +64,14 @@ def routes(ctx: Context) -> list[Route]:
             return JSONResponse({"error": str(e)}, status_code=404)
 
     def media_thumb(request: Request):
+        vid = int(request.path_params["vid"])
         try:
-            data, _ = history.visit_thumbnail(int(request.path_params["vid"]), data_dir)
+            data, _ = history.visit_thumbnail(vid, data_dir)
         except HistoryError:
-            return Response(status_code=404)
+            kept = any_alert_frame(data_dir, vid)  # no thumbnail, but an alert kept the frame it showed
+            if kept is None:
+                return Response(status_code=404)
+            return FileResponse(kept, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
     def media_clip(request: Request):
@@ -92,7 +96,8 @@ def routes(ctx: Context) -> list[Route]:
             d = history.visit_boxes(vid)
             clip = history.visit_clip(vid, data_dir)
         except HistoryError:
-            return 404
+            kept = any_alert_frame(data_dir, vid)  # a visit cut short: the frame its alert kept, if any
+            return kept if kept is not None else 404
         cam = find_camera(ctx.cameras, d["camera"])  # clip time of the best-box frame (same math as /boxes)
         zero = clip_zero(d, cam)
         best = None
@@ -127,8 +132,8 @@ def routes(ctx: Context) -> list[Route]:
         except (HistoryError, ValueError):
             return None
         frames = [f for f in d["frames"] if f.get("ts")]
-        if not frames:
-            return None
+        if not frames:  # a visit cut short before its frames were stored: the alert's own frame
+            return any_alert_frame(data_dir, vid)
         f = min(frames, key=lambda f: abs(datetime.fromisoformat(f["ts"].replace("Z", "+00:00")).timestamp() - when))
         kept = alert_frame(data_dir, vid, f["ts"])
         if kept.exists():

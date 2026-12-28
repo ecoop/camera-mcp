@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+import threading
+import time
 from dataclasses import replace
 
 from starlette.requests import Request
@@ -37,21 +40,61 @@ def _monitor_label() -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-def _reload_monitor() -> tuple[bool, str]:
-    """Restart the monitor LaunchAgent so it re-reads the zone overlay. Best-effort: returns
-    (ok, detail); the detail says what to do when it couldn't."""
+# How long a stopping monitor gets to save its open visits (their pictures and clips) before it is
+# killed: a little over the monitor's own limit (monitor.SHUTDOWN_SECONDS).
+STOP_WAIT_SECONDS = 130.0
+
+
+def _job_pid(target: str) -> int | None:
+    """The running pid of a launchd job ("gui/501/label"), or None if it isn't running."""
+    try:
+        r = subprocess.run(["launchctl", "print", target], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"^\s*pid = (\d+)", r.stdout, re.M) if r.returncode == 0 else None
+    return int(m.group(1)) if m else None
+
+
+def _start_after_stop(target: str, pid: int, wait: float = STOP_WAIT_SECONDS, step: float = 0.5) -> None:
+    """Wait for the monitor (pid) to finish stopping, then start it again. The job restarts itself
+    only after a crash (KeepAlive SuccessfulExit=false), so a clean stop needs this kickstart. If it
+    is still stopping at the deadline, kill it and restart (kickstart -k), as before."""
+    deadline = time.monotonic() + wait
+    while _job_pid(target) == pid and time.monotonic() < deadline:
+        time.sleep(step)
+    still = _job_pid(target) == pid
+    subprocess.run(["launchctl", "kickstart", *(["-k"] if still else []), target],
+                   capture_output=True, text=True, timeout=15)
+
+
+def _reload_monitor(background: bool = True) -> tuple[bool, str]:
+    """Restart the monitor LaunchAgent so it re-reads its settings. Gracefully: asked to stop
+    (SIGTERM), the monitor closes its open visits and saves their pictures and clips, then a helper
+    thread starts it again. (A plain `kickstart -k` kills it at once, and a visit in progress -- the
+    one an alert just went out for, say -- was left with no thumbnail, still or clip.) Best-effort:
+    returns (ok, detail); the detail says what to do when it couldn't."""
     label = _monitor_label()
     if label is None:
         return False, ("couldn't find the monitor's service (no loaded launchd agent named camera-mcp or "
                        "*.camera-mcp); set CAMERA_MCP_LABEL for the web app, or restart the monitor by hand")
+    target = f"gui/{os.getuid()}/{label}"
+    pid = _job_pid(target)
     try:
-        r = subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{label}"],
-                           capture_output=True, text=True, timeout=15)
+        if pid is None:  # not running: just start it
+            r = subprocess.run(["launchctl", "kickstart", target], capture_output=True, text=True, timeout=15)
+        else:
+            r = subprocess.run(["launchctl", "kill", "SIGTERM", target], capture_output=True, text=True, timeout=15)
     except (OSError, subprocess.SubprocessError) as e:
         return False, f"could not run launchctl ({e})"
-    if r.returncode == 0:
-        return True, f"restarted {label}"
-    return False, (r.stderr or r.stdout or f"launchctl exit {r.returncode}").strip()
+    if r.returncode != 0:
+        return False, (r.stderr or r.stdout or f"launchctl exit {r.returncode}").strip()
+    if pid is None:
+        return True, f"started {label}"
+    if background:
+        threading.Thread(target=_start_after_stop, args=(target, pid), name="monitor-restart", daemon=True).start()
+    else:
+        _start_after_stop(target, pid)
+    return True, f"restarting {label} (it saves the visits in progress first)"
 
 
 def zone_state(cam) -> dict:

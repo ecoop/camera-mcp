@@ -147,7 +147,7 @@ $('#save').onclick=async()=>{
   $('#save').disabled=true;status('saving…');
   try{const r=await fetch('/api/alerts/species',json({species:DRAFT.map(a=>({name:a.name,off:a.off,cameras:a.cams.size?[...a.cams]:CAMS}))},'PUT'));
     const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
-    status('saved'+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);
+    status('saved'+(d.reloaded?'; the monitor is restarting.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);
     await load(true);}
   catch(e){status('could not save: '+e.message,true);}
   $('#save').disabled=false;};
@@ -161,7 +161,7 @@ function detail(a){
 async function post(url,opts,what){
   status(what+'…');
   try{const r=await fetch(url,opts);const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
-    status(what+' done'+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
+    status(what+' done'+(d.reloaded?'; the monitor is restarting.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
   catch(e){status('could not save: '+e.message,true);}
   load();}
 // fresh: replace the grid's unsaved changes with what's saved (after a save, or on first load)
@@ -182,7 +182,7 @@ async function toggle(inp){
   const off=!inp.checked;inp.disabled=true;status((off?'switching off ':'switching on ')+inp.dataset.name+'…');
   try{const r=await fetch(`/api/alerts/area/${encodeURIComponent(inp.dataset.cam)}/${encodeURIComponent(inp.dataset.name)}`,json({off}));
     const d=await r.json();if(!r.ok)throw new Error(d.error||r.status);
-    status(`${inp.dataset.name} is ${off?'off':'on'}`+(d.reloaded?'; the monitor restarted.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
+    status(`${inp.dataset.name} is ${off?'off':'on'}`+(d.reloaded?'; the monitor is restarting.':` — restart the monitor to apply (${d.reload_detail}).`),!d.reloaded);}
   catch(e){inp.checked=off;status('could not save: '+e.message,true);}
   inp.disabled=false;load();}
 load(true);

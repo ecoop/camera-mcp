@@ -67,6 +67,8 @@
 .tile{border:1px solid var(--line);border-radius:11px;overflow:hidden;background:var(--frame);
   text-decoration:none;color:inherit;display:flex;flex-direction:column}
 .tile img{width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--chrome);display:block}
+.tile .nopic{width:100%;aspect-ratio:16/9;background:var(--chrome);display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:.72rem;color:var(--muted)}
 .tile .meta{padding:.45rem .6rem;font-family:var(--mono);font-size:.72rem}
 .tile .sp{color:var(--ink);font-weight:600} .tile .sub{color:var(--muted)}
 .empty{color:var(--muted);font-family:var(--mono);font-size:.8rem;padding:2rem 0}
@@ -500,7 +502,7 @@ async function loadVisits(more){if(!more&&listed>LIMIT)return;
   const seq=++visitSeq, p=new URLSearchParams(params()); p.set('limit',LIMIT); if(more)p.set('before',lastId);
   const r=await (await fetch('/api/visits?'+p)).json(), got=r.visits||[];
   if(seq!==visitSeq)return;  // a newer request (another filter) has taken over
-  const v=got.filter(x=>x.has_thumbnail);
+  const v=got;  // every visit, a picture or not: one cut short by a restart still belongs in the list
   listed=(more?listed:0)+got.length; if(got.length)lastId=got[got.length-1].id;
   $('#empty').style.display=(more||v.length)?'none':'block';
   $('#hidnote').textContent=r.hidden?`· ${r.hidden} hidden as likely leaves`:'';
@@ -515,7 +517,7 @@ function tileHTML(x){return `<a class="tile${x.suppressed?' sup':''}" href="#" d
     ` data-verdict="${x.verdict||''}" data-sup="${x.suppressed||''}" data-fav="${x.favorite?x.favorite.kind:''}"`+
     ` data-favat="${x.favorite&&x.favorite.clip_at!=null?x.favorite.clip_at:''}"`+
     ` data-note="${esc(x.favorite&&x.favorite.note||'')}" data-with="${x.favorite?(x.favorite.with||[]).join(','):''}">`+
-    `<img loading="lazy" src="/media/visit/${x.id}/thumb" alt="${esc(x.label)}">`+
+    `<img loading="lazy" src="/media/visit/${x.id}/thumb" alt="${esc(x.label)}" onerror="this.outerHTML='<div class=nopic>no picture saved</div>'">`+
     (x.suppressed?`<span class="badge">hidden: ${x.suppressed.replace('_',' ')}</span>`:'')+`<span class="vpill"></span>`+
     `<div class="meta"><div class="sp">${esc(x.label)}${x.max_at_once>1?' ×'+x.max_at_once:''}`+
     `</div>`+
@@ -653,7 +655,7 @@ $('#askform').addEventListener('submit',async ev=>{ev.preventDefault(); const q=
     if(!res.ok){$('#askans').className='askans err';$('#askans').textContent=d.error||'something went wrong';return;}
     const byId={}; (d.visits||[]).forEach(v=>byId[v.id]=v);
     $('#askans').innerHTML=renderAnswer(d.answer,byId);
-    $('#askgrid').innerHTML=(d.visits||[]).filter(v=>v.has_thumbnail).map(tileHTML).join('');
+    $('#askgrid').innerHTML=(d.visits||[]).map(tileHTML).join('');
     $('#askgrid').querySelectorAll('.tile').forEach(t=>t.onclick=e=>{e.preventDefault();openVisit(t);});
     $('#askans').querySelectorAll('.vref').forEach(a=>a.onclick=()=>{const t=$('#askgrid .tile[data-id="'+a.dataset.id+'"]');if(t)openVisit(t);});
     setAskSet();  // the answer's visits are now what next and back walk

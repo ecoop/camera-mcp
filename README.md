@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-26_
+_Last updated: 2026-12-27_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -422,6 +422,13 @@ gate and the tag model never hide a visit that set off an alert (an exclusion zo
 box SpeciesNet only calls "animal" (or plain "bird") joins a named visit only when it's near where
 that animal was last seen; far from any (a cat on a tree while a songbird is at the feeder), it
 gets a visit of its own, so the alert and the feed agree.
+
+A visit's thumbnail and full frame are saved as soon as it starts (and again for each better frame),
+not only when it ends, and a save on the Alerts or zones page restarts the monitor gently: it's asked
+to stop, closes its open visits with their pictures and clips, and is started again (killed only if
+it hasn't stopped in about two minutes). So an alert's visit is in the grid with a picture even if
+the monitor restarted mid-visit. A visit with no picture at all is listed as "no picture saved"
+instead of left out; one an alert went out for shows the frame the alert kept.
 
 `SMS_ALERT_TO` can be a plain email address, and that's the reliable choice: several carriers have
 shut their email-to-text gateways (AT&T's `txt.att.net` no longer delivers). An alert email has the

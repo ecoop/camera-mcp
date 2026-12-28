@@ -285,9 +285,12 @@ def test_an_alerts_link_opens_the_frame_the_email_showed(tmp_path):
     kept.write_bytes(b"\xff\xd8alert frame")
     r = c.get("/media/visit/1/frame", params={"at": ts})
     assert r.status_code == 200 and r.content == b"\xff\xd8alert frame"
-    # a nearby time finds the nearest frame; a bad one falls back to the still (none here: 404)
+    # a nearby time finds the nearest frame; a bad one falls back to the still, and with none and no
+    # clip, to the frame this visit's alert kept (found by the visit number, never by `at`)
     near = ts.replace(".000Z", ".400Z")
     assert c.get("/media/visit/1/frame", params={"at": near}).content == b"\xff\xd8alert frame"
+    assert c.get("/media/visit/1/frame", params={"at": "../../etc"}).content == b"\xff\xd8alert frame"
+    kept.unlink()
     assert c.get("/media/visit/1/frame", params={"at": "../../etc"}).status_code == 404
     page = c.get("/").text
     assert "LINKED_AT=q.get('at')" in page and "function shownFrame()" in page
@@ -720,9 +723,9 @@ def test_the_monitor_service_is_found_among_the_loaded_agents(monkeypatch):
     monkeypatch.delenv("CAMERA_MCP_LABEL", raising=False)
     monkeypatch.setattr(subprocess, "run", run)
     assert web._monitor_label() == "example.camera-mcp"
-    ok, detail = web._reload_monitor()
-    assert ok and detail == "restarted example.camera-mcp"
-    assert calls[-1][:3] == ["launchctl", "kickstart", "-k"] and calls[-1][3].endswith("/example.camera-mcp")
+    ok, detail = web._reload_monitor()  # not running here (print finds no pid): just started
+    assert ok and detail == "started example.camera-mcp"
+    assert calls[-1][:2] == ["launchctl", "kickstart"] and calls[-1][-1].endswith("/example.camera-mcp")
     monkeypatch.setenv("CAMERA_MCP_LABEL", "set.by.installer")  # an explicit label wins
     assert web._monitor_label() == "set.by.installer"
 

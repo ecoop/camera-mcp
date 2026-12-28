@@ -71,6 +71,7 @@ class Visit:
     db_id: int | None = None  # its row in the store, written when it opened
     suppressed: str | None = None  # why the unnamed-visit gate hid it at close (gate.judge); None: shown
     alerted: bool = False  # it set off an alert that was sent: kept shown, so the alert's visit can be found
+    media_name: str | None = None  # "YYYY-MM-DD/HHMMSSZ-key.jpg", fixed when its first picture is saved
 
     def near(self, box: Box) -> bool:
         """Whether `box` is close to where this visit's animal was last seen (its latest frame's boxes)."""

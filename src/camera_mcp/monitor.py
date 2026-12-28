@@ -544,13 +544,11 @@ class CameraWorker:
             clip_from, clip_end = clip_window(visit, self.s.pre_seconds, self.s.post_seconds, self.s.max_clip_seconds)
             if not (final or any(seg.start > clip_end for seg in segments)):
                 continue
-            keep_images = visit.key != "person" or self.s.save_people_images
             thumbnail = clip = still = clip_start = None
-            if keep_images:
-                stamp = datetime.fromtimestamp(visit.start, timezone.utc)
-                name = f"{stamp:%H%M%SZ}-{re.sub(r'[^a-z0-9]+', '-', visit.key)}"
+            if self._keeps_images(visit):
+                rel = self._media_name(visit)
+                name = rel.split("/")[-1][:-4]
                 try:
-                    rel = f"{stamp:%Y-%m-%d}/{name}.jpg"
                     thumbnail = self._write_thumbnail(visit, rel)
                     still = self._write_still(visit, rel)  # full-res frame aligned to the detection
                     usable = segments if self.recorder_done.is_set() else segments[:-1]
@@ -565,6 +563,30 @@ class CameraWorker:
                                  clip_start=clip_start)  # the clip's time zero, so boxes line up with it
             with self.lock:
                 self.pending_visits.remove(visit)
+
+    def _keeps_images(self, visit: Visit) -> bool:
+        return visit.key != "person" or self.s.save_people_images
+
+    @staticmethod
+    def _media_name(visit: Visit) -> str:
+        """Where a visit's thumbnail and still go, under media/ and stills/: fixed the first time it's
+        asked, so the pictures saved while it's open and those saved at close are the same files."""
+        if visit.media_name is None:
+            stamp = datetime.fromtimestamp(visit.start, timezone.utc)
+            visit.media_name = f"{stamp:%Y-%m-%d}/{stamp:%H%M%SZ}-{re.sub(r'[^a-z0-9]+', '-', visit.key)}.jpg"
+        return visit.media_name
+
+    def save_open_media(self, visit: Visit) -> None:
+        """Save an open visit's best picture so far (its thumbnail and full frame) and point its row at
+        them. Done on arrival and on each better frame, so a visit cut short by a restart or a crash
+        still shows up in the grid with a picture (and the alert's "open the visit" has one)."""
+        if visit.db_id is None or not self._keeps_images(visit):
+            return
+        try:
+            rel = self._media_name(visit)
+            self.store.set_open_media(visit.db_id, self._write_thumbnail(visit, rel), self._write_still(visit, rel))
+        except Exception:  # a picture is a nicety here; the visit is saved again at close
+            log.exception("%s: couldn't save pictures for the open %s visit", self.camera.name, visit.key)
 
     def _write_thumbnail(self, visit: Visit, rel: str) -> str | None:
         if visit.thumbnail is None or visit.thumbnail.size == 0:
@@ -924,8 +946,11 @@ class Analyzer:
                     if key not in before:
                         log.info("%s: %s arrived", worker.camera.name, key)
                     visit.db_id = worker.store.open_visit(visit, model=self.model, roi=worker.camera.roi)
+                    worker.save_open_media(visit)
                 elif visit.last_seen == t:
                     worker.store.update_open_visit(visit)
+                    if visit.best_t == t:  # a better picture than the one saved
+                        worker.save_open_media(visit)
             if self.alerter is not None:  # after the visits have rows, so an alert can link to its visit
                 self._alert(worker.camera, t, full, detections, still_open, worker.data_dir, placed, worker.store)
             for visit in closed:
