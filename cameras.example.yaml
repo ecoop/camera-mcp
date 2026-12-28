@@ -13,9 +13,10 @@ site:
   # taxonomy prefix that groups a family. Empty / omitted means everything SpeciesNet finds in
   # your country is allowed.
   allowlist: [songbirds, jays, crows, doves, hawks, owls, squirrel]
-  # Real-time alerts: a sighting of any of these species/groups sends a text (email->SMS).
-  # Delivery address goes in the git-ignored credentials as SMS_ALERT_TO (e.g.
-  # 15551234567@txt.att.net for AT&T). Leave empty for no alerts.
+  # Real-time alerts: a sighting of any of these species/groups sends an alert to
+  # SMS_ALERT_TO in the git-ignored credentials: a plain email address (most reliable) or an
+  # email->SMS gateway (e.g. 15551234567@vtext.com; AT&T's txt.att.net no longer delivers).
+  # Leave empty for no alerts.
   alert_species: [coyote, owl, fox]
   # The web dashboard's species filter is built from what's actually been seen. To pin it to a
   # fixed menu instead (e.g. hide noise, or set the order), list the taxa here and only these show:
