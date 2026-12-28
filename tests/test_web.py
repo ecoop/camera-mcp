@@ -285,9 +285,12 @@ def test_an_alerts_link_opens_the_frame_the_email_showed(tmp_path):
     kept.write_bytes(b"\xff\xd8alert frame")
     r = c.get("/media/visit/1/frame", params={"at": ts})
     assert r.status_code == 200 and r.content == b"\xff\xd8alert frame"
-    # a nearby time finds the nearest frame; a bad one falls back to the still (none here: 404)
+    # a nearby time finds the nearest frame; a bad one falls back to the still, and with none and no
+    # clip, to the frame this visit's alert kept (found by the visit number, never by `at`)
     near = ts.replace(".000Z", ".400Z")
     assert c.get("/media/visit/1/frame", params={"at": near}).content == b"\xff\xd8alert frame"
+    assert c.get("/media/visit/1/frame", params={"at": "../../etc"}).content == b"\xff\xd8alert frame"
+    kept.unlink()
     assert c.get("/media/visit/1/frame", params={"at": "../../etc"}).status_code == 404
     page = c.get("/").text
     assert "LINKED_AT=q.get('at')" in page and "function shownFrame()" in page
