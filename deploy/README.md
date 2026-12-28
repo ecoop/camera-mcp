@@ -1,6 +1,6 @@
 # Running the monitor on the Mac Studio
 
-_Last updated: 2026-12-19_
+_Last updated: 2026-12-27_
 
 The monitor identifies animals with SpeciesNet, which needs a GPU to keep up. On Apple Silicon
 (the Mac Studio M2) PyTorch uses the GPU (MPS); on the Intel MacBook it is CPU-only and far too
@@ -58,7 +58,10 @@ changing it, re-run `install-service.sh` so launchd picks it up; `launchctl prin
 Every `install-*.sh` reloads its agent through `deploy/launchd.sh`, which waits for launchd to finish
 stopping the old job and retries the start a few times. A bare stop-then-start can fail with
 "Bootstrap failed: 5: Input/output error" and leave the agent unloaded (the monitor stopped); the
-helper exits with an error if it still can't load it.
+helper exits with an error if it still can't load it. The monitor gets up to 60 seconds to save the
+visits in progress (`ExitTimeOut`), so a reload can take about a minute. If the service was installed
+under its own label, re-run the script with the same `CAMERA_MCP_LABEL`: without it, a second monitor
+is installed as `camera-mcp`.
 
 Logs go to `data/monitor.log`. Status: `launchctl print gui/$(id -u)/camera-mcp`.
 
