@@ -27,6 +27,12 @@ class MediaQueries:
                                "turned off for that camera, or the visit is still going on")
         return path.read_bytes(), caption
 
+    def visit_is_open(self, visit_id: int) -> bool:
+        """Whether a visit is still going on, so its pictures and boxes may yet change."""
+        with closing(self._db()) as db:
+            row = db.execute("SELECT open FROM visits WHERE id = ?", (visit_id,)).fetchone()
+            return bool(row and row[0])
+
     def visit_boxes(self, visit_id: int) -> dict:
         """A visit's per-frame detector boxes (the visit_frames table), with its camera, start time
         and whether a clip was kept (and `clip_start`, its time zero, if recorded). Each frame's `boxes` are fractions of the analysis frame — i.e.
