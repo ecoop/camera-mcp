@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import plistlib
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -106,15 +107,17 @@ def test_web_agent_is_told_the_monitors_label(tmp_path):
         assert plist["EnvironmentVariables"]["CAMERA_MCP_LABEL"] == want
 
 
-def _fake_launchctl(tmp_path, bootstrap_fails: int):
+def _fake_launchctl(tmp_path, bootstrap_fails: int, stopping_polls: int = 0):
     """A launchctl that logs its calls, says the job is gone after bootout, and fails the first
-    `bootstrap_fails` bootstraps the way launchd does mid-teardown ("Bootstrap failed: 5")."""
+    `bootstrap_fails` bootstraps the way launchd does mid-teardown ("Bootstrap failed: 5"). The old
+    job still shows up in the first `stopping_polls` prints, as it does while it shuts down."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "launchctl").write_text(f"""#!/bin/bash
 echo "$*" >> "{tmp_path}/calls"
 case "$1" in
-  print) [ -f "{tmp_path}/loaded" ] && exit 0 || exit 113 ;;
+  print) [ "$(grep -c '^print' "{tmp_path}/calls")" -le {stopping_polls} ] && exit 0
+    [ -f "{tmp_path}/loaded" ] && exit 0 || exit 113 ;;
   bootout) rm -f "{tmp_path}/loaded"; exit 0 ;;
   bootstrap)
     n=$(grep -c '^bootstrap' "{tmp_path}/calls")
@@ -126,9 +129,9 @@ esac
     return bin_dir
 
 
-def _reload(tmp_path, bootstrap_fails):
-    bin_dir = _fake_launchctl(tmp_path, bootstrap_fails)
-    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "LAUNCHD_RETRY_SECONDS": "0"}
+def _reload(tmp_path, bootstrap_fails, stopping_polls=0, **extra):
+    bin_dir = _fake_launchctl(tmp_path, bootstrap_fails, stopping_polls)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "LAUNCHD_RETRY_SECONDS": "0", **extra}
     script = f'. "{REPO}/deploy/launchd.sh"; reload_agent test.agent /tmp/test.plist'
     out = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=env)
     return out, (tmp_path / "calls").read_text().splitlines()
@@ -146,6 +149,27 @@ def test_reload_fails_loudly_when_the_agent_never_loads(tmp_path):
     out, calls = _reload(tmp_path, bootstrap_fails=99)
     assert out.returncode == 1 and "could not load test.agent" in out.stderr
     assert [c.split()[0] for c in calls].count("bootstrap") == 5
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_reload_waits_for_the_old_job_to_stop_before_starting_the_new_one(tmp_path):
+    out, calls = _reload(tmp_path, bootstrap_fails=0, stopping_polls=3)
+    assert out.returncode == 0 and (tmp_path / "loaded").exists()
+    assert [c.split()[0] for c in calls] == ["bootout"] + ["print"] * 4 + ["bootstrap"]
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+def test_reload_does_not_take_a_job_still_stopping_for_the_new_one(tmp_path):
+    out, calls = _reload(tmp_path, bootstrap_fails=99, stopping_polls=99, LAUNCHD_WAIT="2")
+    assert out.returncode == 1 and "still stopping" in out.stderr
+    assert not any(c.startswith("bootstrap") for c in calls)
+
+
+def test_reload_waits_longer_than_the_monitor_may_take_to_stop():
+    """The default wait (half-second steps) outlasts the monitor's ExitTimeOut."""
+    steps = int(re.search(r"LAUNCHD_WAIT:-(\d+)", (REPO / "deploy" / "launchd.sh").read_text())[1])
+    plist = plistlib.loads((REPO / "deploy" / "camera-monitor.plist.template").read_bytes())
+    assert steps / 2 > plist["ExitTimeOut"]
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
