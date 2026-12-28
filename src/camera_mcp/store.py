@@ -330,6 +330,13 @@ class Store:
                  visit.frames, visit.max_count, visit.db_id),
             )
 
+    def set_open_media(self, visit_id: int, thumbnail: str | None, still: str | None) -> None:
+        """Point a visit still in progress at the pictures saved so far, so a monitor that stops
+        without closing it (killed, crashed) still leaves the visit with a thumbnail and a frame."""
+        with self._lock:
+            self._db.execute("UPDATE visits SET thumbnail = COALESCE(?, thumbnail), still = COALESCE(?, still)"
+                             " WHERE id = ? AND open = 1", (thumbnail, still, visit_id))
+
     def close_stale_visits(self, camera: str) -> int:
         """Visits left open by a monitor that stopped without closing them."""
         with self._lock:

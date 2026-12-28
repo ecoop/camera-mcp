@@ -720,9 +720,9 @@ def test_the_monitor_service_is_found_among_the_loaded_agents(monkeypatch):
     monkeypatch.delenv("CAMERA_MCP_LABEL", raising=False)
     monkeypatch.setattr(subprocess, "run", run)
     assert web._monitor_label() == "example.camera-mcp"
-    ok, detail = web._reload_monitor()
-    assert ok and detail == "restarted example.camera-mcp"
-    assert calls[-1][:3] == ["launchctl", "kickstart", "-k"] and calls[-1][3].endswith("/example.camera-mcp")
+    ok, detail = web._reload_monitor()  # not running here (print finds no pid): just started
+    assert ok and detail == "started example.camera-mcp"
+    assert calls[-1][:2] == ["launchctl", "kickstart"] and calls[-1][-1].endswith("/example.camera-mcp")
     monkeypatch.setenv("CAMERA_MCP_LABEL", "set.by.installer")  # an explicit label wins
     assert web._monitor_label() == "set.by.installer"
 

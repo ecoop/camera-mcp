@@ -29,6 +29,13 @@ def alert_frame(data_dir: Path, visit: int, ts: str) -> Path:
     return Path(data_dir) / "alerts" / f"{visit}-{ts.replace(':', '')}.jpg"
 
 
+def any_alert_frame(data_dir: Path, visit: int) -> Path | None:
+    """The earliest frame kept for an alert on this visit, whatever its time, or None. The fallback
+    picture for a visit that was cut short before its own were saved (a monitor killed mid-visit)."""
+    kept = sorted((Path(data_dir) / "alerts").glob(f"{visit}-*.jpg"))
+    return kept[0] if kept else None
+
+
 class Alerter:
     """Sends a short alert (an email to `recipient`, a push through ntfy, or both) the first time a
     high-priority species is seen, then stays quiet for COOLDOWN per species so a lingering or

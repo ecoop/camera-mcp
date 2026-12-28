@@ -30,6 +30,11 @@
     </dict>
     <key>ThrottleInterval</key>
     <integer>30</integer>
+    <!-- Time to stop cleanly (SIGTERM: close open visits, save their pictures and clips) before launchd
+         sends SIGKILL. The default is far shorter, and a killed monitor leaves the visit in progress
+         without its clip. A little over monitor.SHUTDOWN_SECONDS. -->
+    <key>ExitTimeOut</key>
+    <integer>130</integer>
     <!-- Standard, not Background: launchd clamps a Background agent's CPU and I/O (as `taskpolicy -b`
          does), which made frame decoding and MegaDetector about 4x slower (0.72 vs 0.18 s a frame on the
          Studio) and left the analyzer thinning and dropping footage. -->
