@@ -63,6 +63,11 @@ def routes(ctx: Context) -> list[Route]:
         except HistoryError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
 
+    def cache_for(vid: int) -> dict:
+        """The cache header for a visit's pictures: a day, or not at all while the visit is still going
+        on, when a better frame may replace them."""
+        return {"Cache-Control": "no-store" if history.visit_is_open(vid) else "max-age=86400"}
+
     def media_thumb(request: Request):
         vid = int(request.path_params["vid"])
         try:
@@ -72,7 +77,7 @@ def routes(ctx: Context) -> list[Route]:
             if kept is None:
                 return Response(status_code=404)
             return FileResponse(kept, media_type="image/jpeg", headers={"Cache-Control": "max-age=3600"})
-        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+        return Response(data, media_type="image/jpeg", headers=cache_for(vid))
 
     def media_clip(request: Request):
         try:
@@ -160,14 +165,15 @@ def routes(ctx: Context) -> list[Route]:
         path = await frame_path(vid)
         if isinstance(path, int):
             return Response(status_code=path)
-        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+        return FileResponse(path, media_type="image/jpeg", headers=cache_for(vid))
 
     async def media_frame_boxed(request: Request):
         """The full-resolution still with the best frame's detector boxes and confidences drawn on it:
         a plain image to open on its own and zoom into, so what was boxed can be inspected closely."""
         vid = int(request.path_params["vid"])
-        cache = data_dir / "frames" / f"{vid}-boxed.jpg"  # a visit's boxes never change once it's stored
+        cache = data_dir / "frames" / f"{vid}-boxed.jpg"  # a visit's boxes never change once it has ended
         if not cache.exists():
+            headers = cache_for(vid)  # asked before the boxes are read: it may end meanwhile
             path = await frame_path(vid)
             if isinstance(path, int):
                 return Response(status_code=path)
@@ -180,6 +186,8 @@ def routes(ctx: Context) -> list[Route]:
             jpeg = await to_thread(draw_boxes, path.read_bytes(), best)
             if jpeg is None:
                 return Response(status_code=502)
+            if headers["Cache-Control"] == "no-store":  # still going on: don't keep it
+                return Response(jpeg, media_type="image/jpeg", headers=headers)
             cache.parent.mkdir(parents=True, exist_ok=True)
             cache.write_bytes(jpeg)
         return FileResponse(cache, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})

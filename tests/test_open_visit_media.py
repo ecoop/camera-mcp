@@ -141,3 +141,56 @@ def test_a_cut_short_visit_shows_the_frame_its_alert_kept(tmp_path):
     assert c.get(f"/media/visit/{v.db_id}/frame?at=2026-12-28T00:16:51.000Z").content == b"\xff\xd8 alert frame"
     listed = c.get("/api/visits?since=1d").json()["visits"]
     assert [x["id"] for x in listed] == [v.db_id] and listed[0]["has_thumbnail"] is False
+
+
+def _frame(v: Visit, t: float, conf: float) -> None:
+    v.log.append((t, [Detection(Box(0.2, 0.2, 0.1, 0.1, conf), Label("cat", "", 0.9), "cat")]))
+    v.last_seen, v.frames = t, v.frames + 1
+
+
+def test_an_open_visit_has_its_boxes_and_closing_it_stores_none_twice(tmp_path):
+    """They were stored only at close, so a visit opened in the viewer mid-visit said "no boxes stored"."""
+    from camera_mcp.web import build_app
+
+    store = Store(tmp_path / "monitor.db")
+    t = time.time()
+    v = _cat_visit(t)
+    v.db_id = store.open_visit(v, model="m")
+    c = starlette_testclient.TestClient(build_app({"west_alley": Camera("west_alley", "x")}, tmp_path, None))
+
+    def confs():
+        return [f["boxes"][0]["conf"] for f in c.get(f"/api/visit/{v.db_id}/boxes").json()["frames"]]
+    assert confs() == [0.9]
+    _frame(v, t + 1, 0.7)
+    store.update_open_visit(v)
+    assert confs() == [0.9, 0.7]
+    store.set_box_label(v.db_id, c.get(f"/api/visit/{v.db_id}/boxes").json()["frames"][1]["ts"], 0, "real")
+    _frame(v, t + 2, 0.8)  # one that was never stored while open: the close adds it
+    store.add_visit(v, model="m", thumbnail=None, clip=None)
+    assert confs() == [0.9, 0.7, 0.8]
+    assert c.get(f"/api/visit/{v.db_id}/boxes").json()["frames"][1]["boxes"][0]["tag"]["verdict"] == "real"
+
+
+def test_an_open_visits_pictures_are_not_cached(tmp_path):
+    """A better frame may replace them, and a boxed picture kept mid-visit would stay wrong for good."""
+    import cv2
+
+    from camera_mcp.web import build_app
+
+    store = Store(tmp_path / "monitor.db")
+    v = _cat_visit(time.time())
+    v.db_id = store.open_visit(v, model="m")
+    rel = "stills/west_alley/a.jpg"
+    (tmp_path / "stills" / "west_alley").mkdir(parents=True)
+    (tmp_path / rel).write_bytes(cv2.imencode(".jpg", np.zeros((90, 160, 3), np.uint8))[1].tobytes())
+    store.set_open_media(v.db_id, rel, rel)
+    c = starlette_testclient.TestClient(build_app({"west_alley": Camera("west_alley", "x")}, tmp_path, None))
+    urls = [f"/media/visit/{v.db_id}/{u}" for u in ("thumb", "frame", "frame/boxed")]
+    kept = tmp_path / "frames" / f"{v.db_id}-boxed.jpg"
+    for u in urls:
+        assert (r := c.get(u)).status_code == 200 and r.headers["cache-control"] == "no-store"
+    assert not kept.exists()
+    store.close_stale_visits("west_alley")
+    for u in urls:
+        assert (r := c.get(u)).status_code == 200 and r.headers["cache-control"] == "max-age=86400"
+    assert kept.exists()

@@ -318,6 +318,7 @@ class Store:
                 (visit.camera, iso(visit.start), iso(visit.last_seen), label.name, label.taxonomy, visit.key,
                  round(label.score, 3), visit.frames, visit.max_count, model, roi_json(roi)),
             )
+            self._add_frames(int(cur.lastrowid), visit.log)
             return int(cur.lastrowid)
 
     def update_open_visit(self, visit) -> None:
@@ -329,6 +330,7 @@ class Store:
                 (iso(visit.last_seen), label.name, label.taxonomy, visit.key, round(label.score, 3),
                  visit.frames, visit.max_count, visit.db_id),
             )
+            self._add_frames(visit.db_id, visit.log[-1:])  # called for each new frame
 
     def set_open_media(self, visit_id: int, thumbnail: str | None, still: str | None) -> None:
         """Point a visit still in progress at the pictures saved so far, so a monitor that stops
@@ -416,14 +418,22 @@ class Store:
                     " max_count, thumbnail, clip, still, model, suppressed, night, roi, clip_start, tagmodel)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
                 visit_id = int(cur.lastrowid)
-            rows = []
-            for t, dets in visit.log:
-                best = max(dets, key=lambda d: d.box.conf)
-                boxes = [box_json(d) for d in dets]
-                rows.append((visit_id, iso(t), best.label.name, best.label.taxonomy, round(best.label.score, 3),
-                             json.dumps(boxes)))
-            self._db.executemany("INSERT INTO visit_frames VALUES (?, ?, ?, ?, ?, ?)", rows)
+            self._add_frames(visit_id, visit.log)
             return visit_id
+
+    def _add_frames(self, visit_id: int, log) -> None:
+        """Store the frames of a visits.Visit.log (their boxes) that aren't stored yet. They are written
+        as they come while the visit is open, so its boxes can be shown and survive a monitor that is
+        killed; at close this adds any that are missing. The caller holds the lock."""
+        have = {ts for (ts,) in self._db.execute("SELECT ts FROM visit_frames WHERE visit_id = ?", (visit_id,))}
+        rows = []
+        for t, dets in log:
+            if (ts := iso(t)) in have:
+                continue
+            best = max(dets, key=lambda d: d.box.conf)
+            rows.append((visit_id, ts, best.label.name, best.label.taxonomy, round(best.label.score, 3),
+                         json.dumps([box_json(d) for d in dets])))
+        self._db.executemany("INSERT INTO visit_frames VALUES (?, ?, ?, ?, ?, ?)", rows)
 
     def set_visit_label(self, visit_id: int, verdict: str, note: str | None = None,
                         species: str | None = None, *, via: str | None = None,
