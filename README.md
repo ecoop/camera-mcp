@@ -405,6 +405,13 @@ at the same sizes as a cat but are usually labelled right. Areas are opt-in, per
 the same mail settings and `SMS_ALERT_TO`. In `zones.json` they're under `alert`:
 `{"rect" | "poly", "name", "min_size", "skip": [...], "off": true}`.
 
+`min_size` is a fraction of the frame, not a real-world size: a box counts if its width is at least
+that share of the frame's width, or its height that share of its height (0.12 is about 307×173 px
+on a 2560×1440 camera). On the zones page, **show size** draws an area's min size on the picture
+(drag it next to the spot to compare), and under each area a strip shows the size of every box that
+set it off in the last 30 days, coloured by what you tagged the visit, with the min size as a line:
+so you can see whether it falls between the cats and the doves (`GET /api/alerts/sizes/{camera}`).
+
 **The Alerts page** (`/alerts`) lists every alert, species and area, with how many it sent in the
 last 14 days and what you tagged those visits as (`64 sent · cat 6, doves/pigeons 5, false 3`), so
 you can see which alert is mostly wrong. An alert area can be switched off there: it stays as drawn

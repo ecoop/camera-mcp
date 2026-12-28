@@ -84,6 +84,17 @@ button:disabled{opacity:.5;cursor:default}
 .list input.minsz,.list input.maxsz,.list input.aname,.list input.askip{width:4.6rem;font-family:var(--mono);font-size:.66rem;padding:.05rem .25rem;background:var(--frame);
   color:var(--ink);border:1px solid var(--line);border-radius:5px}
 .list li.zx{flex-wrap:wrap}
+/* min-size preview: a box of the min size on the picture (drag it about), and where past alerts fell */
+#szov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+#szov rect{fill:none;stroke:var(--c-alert);stroke-width:2px;vector-effect:non-scaling-stroke;stroke-dasharray:6 4;pointer-events:all;cursor:move}
+#szov rect.fill{fill:var(--c-alert);fill-opacity:.12;stroke:none}
+.tag.sz{background:none;color:var(--c-alert);font-weight:600;text-shadow:0 0 2px var(--frame),0 0 2px var(--frame)}
+.list button.szbtn[aria-pressed=true]{background:var(--c-alert);color:#fff;border-color:var(--c-alert)}
+.szrow{display:flex;flex-direction:column;gap:.15rem;width:100%;font-family:var(--mono);font-size:.64rem;color:var(--muted)}
+.szrow svg{width:100%;max-width:420px;height:44px;overflow:visible}
+.szrow svg .axis{stroke:var(--line)} .szrow svg .cut{stroke:var(--c-alert);stroke-width:2}
+.szrow svg text{font-size:8px;fill:var(--muted);font-family:var(--mono)}
+.szrow .key{display:flex;gap:.6rem;flex-wrap:wrap} .szrow .key i{display:inline-block;width:.6rem;height:.6rem;border-radius:50%;margin-right:.2rem;vertical-align:-.05rem}
 .list input.aname{width:8rem} .list input.askip{width:9rem}
 .side{font-family:var(--mono);font-size:.72rem}
 .zdesc{font-family:var(--sans);font-size:.72rem;color:var(--muted);line-height:1.4;margin:.2rem 0 .1rem}
@@ -130,7 +141,8 @@ button:disabled{opacity:.5;cursor:default}
   <div class="stage" id="stage">
     <div class="pz" id="pz"><img id="shot" alt="snapshot">
       <svg id="ov" viewBox="0 0 1600 900" preserveAspectRatio="none"></svg>
-      <div class="tags" id="tags"></div><div class="handles" id="handles"></div></div>
+      <svg id="szov" viewBox="0 0 1600 900" preserveAspectRatio="none"></svg>
+      <div class="tags" id="tags"></div><div class="tags" id="sztags"></div><div class="handles" id="handles"></div></div>
     <div class="msg">snapshot unavailable (camera busy or offline) &mdash; you can still draw and save; zones are fractions of the frame</div>
     <div class="zoombar"><button id="zout" title="zoom out">&minus;</button><span class="lvl" id="zlvl">100%</span>
       <button id="zin" title="zoom in">+</button><button id="zfit" title="fit the whole frame">fit</button>
@@ -151,7 +163,7 @@ button:disabled{opacity:.5;cursor:default}
       <div class="zdesc">For spots that only ever produce junk (a feeder roof&rsquo;s underside, a hedge). Click a zone&rsquo;s mode to switch it.<br><b>Ignore</b>: anything boxed here is dropped as soon as it&rsquo;s found, before it&rsquo;s classified &mdash; it never becomes a visit and can&rsquo;t keep the detector busy. For spots no animal can be.<br><b>Hide unrecognized</b>: a visit here that SpeciesNet couldn&rsquo;t identify is hidden when it ends (an identified bird stays) &mdash; kept, and shown again with one click in the viewer.<br><b>Min size</b> (optional): only boxes whose larger side is at least this fraction of the frame count, so a fixed object can be excluded while a small bird passing the same spot isn&rsquo;t (a feeder roof boxes ~0.05&ndash;0.08; a small bird in flight can be ~0.01). Empty: any size.<br>Applies to new visits.</div>
       <ul class="list" id="l-exclude"></ul></div>
     <div style="margin-top:.6rem"><b>Alert area</b> <span class="k">step 3 &middot; what it found</span>
-      <div class="zdesc">A text (to SMS_ALERT_TO) as soon as anything is boxed here, <i>whatever it&rsquo;s labelled</i> &mdash; a cat on a fence is often called a bird, an animal or even a person. Then quiet for 5 minutes per area.<br><b>Name</b> starts the text (&ldquo;cat on fence: animal at west_alley, 9:02am&rdquo;).<br><b>Min size</b>: only boxes whose larger side is at least this fraction of the frame count (a songbird boxes ~0.03&ndash;0.05, a cat ~0.06 and up).<br><b>Skip</b>: labels or groups that never alert here, comma-separated (e.g. squirrel, rodent).<br>None unless you draw one.</div>
+      <div class="zdesc">A text (to SMS_ALERT_TO) as soon as anything is boxed here, <i>whatever it&rsquo;s labelled</i> &mdash; a cat on a fence is often called a bird, an animal or even a person. Then quiet for 5 minutes per area.<br><b>Name</b> starts the text (&ldquo;cat on fence: animal at west_alley, 9:02am&rdquo;).<br><b>Min size</b>: a fraction of the frame, not inches. A box counts if its width is at least that share of the frame&rsquo;s width, <i>or</i> its height that share of its height: 0.12 is 12%, about 307&times;173 px on a 2560&times;1440 camera. How big an animal boxes depends on how far it is from the camera, so <b>show size</b> draws the min size on the picture (drag it next to the spot), and the dots show the size of each box that set this area off in the last 30 days, coloured by what you tagged it.<br><b>Skip</b>: labels or groups that never alert here, comma-separated (e.g. squirrel, rodent).<br>None unless you draw one.</div>
       <ul class="list" id="l-alert"></ul></div>
     <div class="row" style="margin-top:1rem">
       <button id="apply" class="primary">apply &amp; reload</button>
@@ -221,7 +233,7 @@ function render(){
   each((s,cls,tag,holder,key)=>{ov.appendChild(svgShape(s,cls)); const b=bboxOf(s), t=document.createElement('div');
     t.className='tag '+cls.split(' ')[0]; t.textContent=tag; t.style.left=b[0]*100+'%'; t.style.top=b[1]*100+'%'; $('#tags').appendChild(t);
     if(isPoly(s))s.poly.forEach((p,i)=>handle(p[0],p[1],s,i)); else rectHandles(s); grip(s);});
-  drawDraft();
+  drawDraft(); drawSizes();
   const desc=s=>isPoly(s)?`polygon &middot; ${s.poly.length} pts`:`[${s.map(f3).join(', ')}]`;
   const li=(s,cls,label,idx)=>`<li><span class="k">${label}</span><span>${desc(s)} <button data-cls="${cls}" data-i="${idx}">&times;</button></span></li>`;
   $('#l-roi').innerHTML=zones.roi?li(zones.roi,'roi','ROI',-1):'<li class="k">none</li>';
@@ -232,18 +244,23 @@ function render(){
   $('#l-exclude').innerHTML=zones.exclude.length?zones.exclude.map((z,i)=>`<li class="zx"><span class="k">x${i+1}</span><span>${isPoly(z.shape)?z.shape.poly.length+' pts':'rect'} `+
     `<button class="mode" data-i="${i}" title="switch what this zone hides">${MODE[z.mode]}</button> `+
     `<button data-cls="exclude" data-i="${i}">&times;</button></span>`+
-    `<span class="k" title="optional: only boxes whose larger side (a fraction of the frame width) is in this range count. `+
+    `<span class="k" title="optional: only boxes in this size range count (a fraction of the frame, not inches: the box's width as a share of the frame's width, or its height as a share of its height, whichever is larger). `+
     `A 'from' keeps small birds out of a zone around a big fixed object; a 'below' keeps a rat out of a zone around a small one. Empty: any size.">box size `+
     `<input class="minsz" data-i="${i}" type="number" min="0" max="0.5" step="0.005" placeholder="from any" value="${z.min_size||''}"> `+
     `<input class="maxsz" data-i="${i}" type="number" min="0" max="0.5" step="0.005" placeholder="below any" value="${z.max_size||''}"></span></li>`).join(''):'<li class="k">none</li>';
   $('#l-alert').innerHTML=zones.alert.length?zones.alert.map((a,i)=>`<li class="zx"><span class="k">a${i+1}</span><span>${isPoly(a.shape)?a.shape.poly.length+' pts':'rect'} `+
     `<button data-cls="alert" data-i="${i}">&times;</button></span>`+
     `<span class="k">name <input class="aname" data-i="${i}" maxlength="40" value="${esc(a.name)}"></span>`+
-    `<span class="k" title="only boxes whose larger side (a fraction of the frame) is at least this count. Empty: any size.">min size `+
-    `<input class="minsz" data-a="${i}" type="number" min="0" max="0.5" step="0.005" placeholder="any" value="${a.min_size||''}"></span>`+
-    `<span class="k" title="labels or groups that never alert here, comma-separated">skip <input class="askip" data-i="${i}" value="${esc(a.skip.join(', '))}"></span></li>`).join(''):'<li class="k">none</li>';
-  document.querySelectorAll('#l-alert input.minsz').forEach(inp=>inp.onchange=()=>{const v=parseFloat(inp.value);
-    zones.alert[+inp.dataset.a].min_size=(v>0&&v<1)?+v.toFixed(4):0;});
+    `<span class="k" title="a fraction of the frame (not inches): a box counts if its width is at least this share of the frame's width, or its height this share of its height. Empty: any size.">min size `+
+    `<input class="minsz" data-a="${i}" type="number" min="0" max="0.5" step="0.005" placeholder="any" value="${a.min_size||''}"> `+
+    `<button class="szbtn" data-a="${i}" aria-pressed="${SHOWSZ.has(i)}" title="draw this size on the picture">show size</button></span>`+
+    `<span class="k" title="labels or groups that never alert here, comma-separated">skip <input class="askip" data-i="${i}" value="${esc(a.skip.join(', '))}"></span>`+
+    `<div class="szrow" data-a="${i}"></div></li>`).join(''):'<li class="k">none</li>';
+  document.querySelectorAll('#l-alert input.minsz').forEach(inp=>inp.oninput=inp.onchange=()=>{const v=parseFloat(inp.value);
+    zones.alert[+inp.dataset.a].min_size=(v>0&&v<1)?+v.toFixed(4):0; drawSizes(); drawDots(+inp.dataset.a);});  // live: no re-render, keep focus
+  document.querySelectorAll('#l-alert button.szbtn').forEach(b=>b.onclick=()=>{const i=+b.dataset.a;
+    if(SHOWSZ.has(i))SHOWSZ.delete(i); else SHOWSZ.add(i); b.setAttribute('aria-pressed',SHOWSZ.has(i)); drawSizes();});
+  zones.alert.forEach((a,i)=>drawDots(i));
   document.querySelectorAll('#l-alert input.aname').forEach(inp=>inp.onchange=()=>{zones.alert[+inp.dataset.i].name=inp.value.trim()||'alert area';render();});
   document.querySelectorAll('#l-alert input.askip').forEach(inp=>inp.onchange=()=>{
     zones.alert[+inp.dataset.i].skip=inp.value.split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);});
@@ -268,7 +285,7 @@ function handle(x,y,s,i){const h=document.createElement('div');h.className='hd';
   $('#handles').appendChild(h);}
 
 // ---- rectangles: drag a corner or an edge to resize; any zone: drag its centre grip to move it ----
-const redrawShapes=()=>{$('#ov').innerHTML='';each((sh,cls)=>$('#ov').appendChild(svgShape(sh,cls)));};
+const redrawShapes=()=>{$('#ov').innerHTML='';each((sh,cls)=>$('#ov').appendChild(svgShape(sh,cls)));drawSizes();};
 function dragHandle(h,onMove){  // a handle that follows the pointer; the whole editor re-renders when let go
   h.addEventListener('pointerdown',ev=>{if(!editable||ev.button!==0||draft)return;ev.stopPropagation();ev.preventDefault();
     h.setPointerCapture(ev.pointerId); const start=pt(ev);
@@ -348,6 +365,45 @@ function setShape(){if(tool==='roi')document.querySelector('input[name=shape][va
 document.querySelectorAll('input[name=tool]').forEach(i=>i.onchange=setTool);
 document.querySelectorAll('input[name=shape]').forEach(i=>i.onchange=setShape);
 
+// ---- min-size preview (this page only; nothing here is saved) ----
+// SHOWSZ: alert areas whose min size is drawn; SZPOS: where each is drawn (default: the area's middle);
+// SIZES: area name -> dots, one per visit it alerted on lately: the triggering box's size and its tag.
+const SHOWSZ=new Set(); let SZPOS={}, SIZES={};
+const pct=v=>Math.round(v*1000)/10+'%';
+function drawSizes(){const ov=$('#szov'), tg=$('#sztags'); ov.innerHTML=''; tg.innerHTML='';
+  zones.alert.forEach((a,i)=>{if(!SHOWSZ.has(i))return; const m=a.min_size||0, b=bboxOf(a.shape);
+    const [cx,cy]=SZPOS[i]||[b[0]+b[2]/2,b[1]+b[3]/2];
+    const r=document.createElementNS(NS,'rect'), f=document.createElementNS(NS,'rect');
+    [f,r].forEach(el=>{el.setAttribute('x',(cx-m/2)*VW);el.setAttribute('y',(cy-m/2)*VH);el.setAttribute('width',m*VW);el.setAttribute('height',m*VH);});
+    f.setAttribute('class','fill'); ov.appendChild(f); ov.appendChild(r);
+    r.addEventListener('pointerdown',ev=>{if(ev.button!==0)return; ev.stopPropagation(); ev.preventDefault(); r.setPointerCapture(ev.pointerId);
+      const s=pt(ev), o=SZPOS[i]||[cx,cy];
+      const mv=e=>{const p=pt(e); SZPOS[i]=[clamp(o[0]+p[0]-s[0],0,1),clamp(o[1]+p[1]-s[1],0,1)]; drawSizes();};
+      const up=()=>{r.removeEventListener('pointermove',mv); r.removeEventListener('pointerup',up);};
+      r.addEventListener('pointermove',mv); r.addEventListener('pointerup',up);});
+    const t=document.createElement('div'); t.className='tag sz';
+    t.textContent=m?`a${i+1} min ${m}: ${pct(m)} of the width, or ${pct(m)} of the height`:`a${i+1}: no min size (any box counts)`;
+    t.style.left=Math.max(0,cx-m/2)*100+'%'; t.style.top=Math.min(0.97,cy+m/2)*100+'%'; t.style.transform=`scale(${1/zs})`; tg.appendChild(t);});}
+const DOTC=['#1e88e5','#43a047','#fb8c00','#8e24aa','#00897b','#6d4c41'];  // no reds: red is 'false'
+function drawDots(i){const el=document.querySelector(`.szrow[data-a="${i}"]`), a=zones.alert[i]; if(!el||!a)return;
+  const dots=SIZES[a.name]||[];
+  if(!dots.length){el.textContent=SIZES.__loaded?`no alerts from ${a.name} in the last 30 days to compare with`:''; return;}
+  const tags=[...new Set(dots.map(d=>d.tag).filter(t=>t&&t!=='false'))].sort((x,y)=>dots.filter(d=>d.tag===y).length-dots.filter(d=>d.tag===x).length);
+  const col=t=>t==='false'?'var(--warn)':t?DOTC[tags.indexOf(t)%DOTC.length]:'none';
+  const vals=[...dots.map(d=>d.size),...(a.min_size?[a.min_size]:[])];  // the axis spans the dots and the line
+  const lo=Math.floor(Math.min(...vals)*0.85*100)/100, top=Math.ceil(Math.max(...vals)*1.1*100)/100;
+  const W=320, X=v=>((v-lo)/(top-lo||1)*W).toFixed(1);
+  const n={}; dots.forEach(d=>n[d.tag||'untagged']=(n[d.tag||'untagged']||0)+1);
+  let svg=`<svg viewBox="0 0 ${W} 36" preserveAspectRatio="none"><line class="axis" x1="0" x2="${W}" y1="24" y2="24"/>`;
+  [lo,(lo+top)/2,top].forEach((v,k)=>svg+=`<text x="${X(v)}" y="34" text-anchor="${['start','middle','end'][k]}">${Math.round(v*1000)/1000}</text>`);
+  dots.forEach((d,k)=>{const y=4+(k%5)*4.5;  // stacked a little, so equal sizes don't hide each other
+    svg+=`<circle cx="${X(d.size)}" cy="${y}" r="3" fill="${col(d.tag)}" stroke="${d.tag?'none':'var(--muted)'}"><title>${d.tag||'untagged'} · ${d.size} · visit ${d.visit}</title></circle>`;});
+  if(a.min_size)svg+=`<line class="cut" x1="${X(a.min_size)}" x2="${X(a.min_size)}" y1="0" y2="26"><title>min size ${a.min_size}</title></line>`;
+  const key=[...tags,'false','untagged'].filter(t=>n[t]).map(t=>`<span><i style="background:${t==='untagged'?'none':col(t)};${t==='untagged'?'border:1px solid var(--muted)':''}"></i>${esc(t)} ${n[t]}</span>`).join('');
+  el.innerHTML=`<span>size of each box that set it off (last 30 days); the line is the min size, dots left of it would no longer alert</span>${svg}<div class="key">${key}</div>`;}
+async function loadSizes(n){try{const d=await (await fetch('/api/alerts/sizes/'+encodeURIComponent(n))).json();
+  if(n!==name)return; SIZES=d.areas||{}; SIZES.__loaded=true; zones.alert.forEach((a,i)=>drawDots(i));}catch(e){}}
+
 // ---- load / save ----
 function snapURL(){return '/api/snapshot/'+name+'?w=1920&t='+Date.now();}  // full detail for zooming in
 function loadCam(n){name=n;const c=all[n];
@@ -355,7 +411,7 @@ function loadCam(n){name=n;const c=all[n];
     motion_mask:(c.motion_mask||[]).map(copy),
     exclude:(c.exclude||[]).map(z=>({shape:z.poly?{poly:z.poly.map(p=>p.slice())}:z.rect.slice(),mode:z.mode,min_size:z.min_size||0,max_size:z.max_size||0})),
     alert:(c.alert||[]).map(a=>({shape:a.poly?{poly:a.poly.map(p=>p.slice())}:a.rect.slice(),name:a.name,min_size:a.min_size||0,skip:(a.skip||[]).slice(),off:!!a.off}))};
-  draft=null;drag=null;newShot();zs=1;tx=0;ty=0;render();status('');}
+  draft=null;drag=null;SHOWSZ.clear();SZPOS={};SIZES={};newShot();zs=1;tx=0;ty=0;render();status('');loadSizes(n);}
 // A new snapshot: the old one (maybe another camera's) is hidden until this one is in, or fails.
 function newShot(){const st=$('#stage'); st.dataset.cam=name; st.classList.remove('noshot'); st.classList.add('loading');
   $('#shot').src=snapURL();}

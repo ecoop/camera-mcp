@@ -22,10 +22,29 @@ from camera_mcp.config import find_camera
 from camera_mcp.errors import ConfigError
 from camera_mcp.times import iso
 from camera_mcp.web.context import Context, to_thread
-from camera_mcp.zones import alert_json, load_zone_overlay, save_zone_overlay
+from camera_mcp.zones import alert_json, load_zone_overlay, save_zone_overlay, shape_contains
 
 DAYS = 14  # the window each alert's counts cover
 RECENT = 8  # the latest alerts listed under each
+SIZE_DAYS = 30  # the window the zones page's size dots cover
+
+
+def alert_box_size(boxes: dict, at: str, shape) -> float | None:
+    """The size an area alert was judged by: the larger side (a fraction of the full frame) of the
+    biggest box with its centre in the area, in the visit's frame nearest the alert's time. `boxes`
+    is a visit's frames with boxes already mapped to the full frame (web.media's mapped_boxes shape);
+    `shape` the area as drawn now. None if the visit kept no frames or none of its boxes is in the
+    area (it was redrawn since)."""
+    frames = [f for f in boxes.get("frames") or [] if f.get("ts")]
+    if not frames:
+        return None
+    try:
+        when = datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp()
+        f = min(frames, key=lambda f: abs(datetime.fromisoformat(f["ts"].replace("Z", "+00:00")).timestamp() - when))
+    except ValueError:
+        return None
+    inside = [max(b["w"], b["h"]) for b in f["boxes"] if shape_contains(shape, b["x"] + b["w"] / 2, b["y"] + b["h"] / 2)]
+    return round(max(inside), 4) if inside else None
 
 
 def summarize(sent: list[dict]) -> dict:
@@ -199,8 +218,58 @@ def routes(ctx: Context) -> list[Route]:
         return JSONResponse({"ok": True, "reloaded": reloaded, "reload_detail": detail,
                              "alert": zone_state(ctx.cameras[cam.name])["alert"]})
 
+    def area_sizes(cam) -> dict:
+        """For each of the camera's alert areas: one dot per visit it alerted on in the last SIZE_DAYS,
+        at the size of the box that set it off and with what the visit was tagged as, so the zones page
+        can show where the min size falls between, say, the cats and the doves."""
+        from camera_mcp.history import HistoryError
+        since = iso((datetime.now(timezone.utc) - timedelta(days=SIZE_DAYS)).timestamp())
+        sent = ctx.history.alerts_sent(since)
+        out = {}
+        for area in cam.alert:
+            dots, seen = [], set()
+            for a in sent:
+                if a["kind"] != "area" or a["camera"] != cam.name or a["name"] != area.name or a["visit"] in seen:
+                    continue
+                seen.add(a["visit"])
+                try:
+                    d = ctx.history.visit_boxes(a["visit"])
+                except HistoryError:
+                    continue
+                roi = d.get("roi")  # boxes are fractions of the crop in effect then
+                frames = []
+                for f in d["frames"]:
+                    bs = []
+                    for b in f["boxes"]:
+                        try:
+                            x, y, w, h = b["bbox"]
+                        except (KeyError, ValueError, TypeError):
+                            continue
+                        if roi:
+                            rx, ry, rw, rh = roi
+                            x, y, w, h = rx + x * rw, ry + y * rh, w * rw, h * rh
+                        bs.append({"x": x, "y": y, "w": w, "h": h})
+                    frames.append({"ts": f["ts"], "boxes": bs})
+                size = alert_box_size({"frames": frames}, a["at"], area.shape)
+                if size is not None:
+                    tag = "false" if a["verdict"] == "false" else (a["tagged"] if a["verdict"] else None)
+                    dots.append({"visit": a["visit"], "at": a["at"], "size": size, "tag": tag})
+            out[area.name] = dots
+        return out
+
+    async def api_area_sizes(request: Request) -> JSONResponse:
+        cam = find_camera(ctx.cameras, request.path_params["camera"])
+        if cam is None:
+            return JSONResponse({"error": "unknown camera"}, status_code=404)
+        try:
+            areas = await to_thread(area_sizes, cam)
+        except Exception as e:  # no database yet, or an old one: the page just shows no dots
+            return JSONResponse({"days": SIZE_DAYS, "areas": {}, "error": str(e)})
+        return JSONResponse({"days": SIZE_DAYS, "areas": areas})
+
     return [
         Route("/api/alerts", api_alerts),
+        Route("/api/alerts/sizes/{camera}", api_area_sizes),
         Route("/api/alerts/area/{camera}/{name}", api_alert_area_set, methods=["POST"]),
         Route("/api/alerts/species", api_species_alert_set, methods=["POST"]),
         Route("/api/alerts/species", api_species_alerts_put, methods=["PUT"]),
