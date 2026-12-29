@@ -84,8 +84,12 @@ class TagQueries:
             has_labels = "visit_labels" in _tables(db)
             if not has_labels and not unlabelled:
                 return {"camera": cam.name, "from": self._local(self._iso(t0)), "to": self._local(self._iso(t1)), "visits": []}
-            where, params = self._where(t0, t1, [cam.name], taxon, 0.0, col="v.")
+            where, params = self._where(t0, t1, [cam.name], None, 0.0, col="v.")
+            if taxon:  # by the owner's tags; false ones stay, under their logged name: the map has a switch for them
+                clause, p = self._tagged_taxon(db, taxon, "v.", keep_false=True)
+                where, params = f"{where} AND {clause}", [*params, *p]
             verdict = "l.verdict" if has_labels else "NULL"
+            named = has_labels and "species" in {r[1] for r in db.execute("PRAGMA table_info(visit_labels)")}
             join = "LEFT JOIN visit_labels l ON l.visit_id = v.id" if has_labels else ""
             if not unlabelled:
                 where += " AND l.verdict IS NOT NULL"
@@ -103,7 +107,8 @@ class TagQueries:
                 spread AS (SELECT vid, max(x + w / 2) - min(x + w / 2) AS sx, max(y + h / 2) - min(y + h / 2) AS sy
                            FROM b GROUP BY vid)
                 SELECT v.id, v.label, v.grp, v.started_at, v.frames, v.max_count, {counted} AS counted, v.clip, v.thumbnail,
-                       {sup} AS suppressed, {verdict} AS verdict, {night} AS night, {roi} AS roi,
+                       {sup} AS suppressed, {verdict} AS verdict,
+                       {"l.species" if named else "NULL"} AS tagged, {night} AS night, {roi} AS roi,
                        best.x + best.w / 2 AS cx, best.y + best.h / 2 AS cy, best.w AS bw, best.h AS bh,
                        spread.sx, spread.sy
                 FROM vs JOIN visits v ON v.id = vs.id {join} JOIN best ON best.vid = v.id JOIN spread ON spread.vid = v.id
@@ -115,7 +120,7 @@ class TagQueries:
                 "id": r["id"], "camera": cam.name, "label": r["label"], "group": r["grp"],
                 "started": self._local(r["started_at"]), "frames": r["frames"], "max_at_once": at_once(r),
                 "clip": r["clip"], "has_thumbnail": r["thumbnail"] is not None,
-                "suppressed": r["suppressed"], "verdict": r["verdict"],
+                "suppressed": r["suppressed"], "verdict": r["verdict"], "tagged": r["tagged"],
                 "night": None if r["night"] in (None, -1) else bool(r["night"]),  # under infrared; None: unknown
                 **_placed(r, *crops[r["id"]]),
             } for r in rows if r["cx"] is not None],

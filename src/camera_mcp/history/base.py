@@ -80,6 +80,15 @@ def _fav_cols(db: sqlite3.Connection) -> str:
             f" {with_} AS fav_with")
 
 
+def _tag_cols(db: sqlite3.Connection) -> str:
+    """SQL for a visit row's tag: its verdict, and the name the owner gave it (`tagged`), if any."""
+    if "visit_labels" not in _tables(db):
+        return "NULL AS verdict, NULL AS tagged"
+    named = "species" in {r[1] for r in db.execute("PRAGMA table_info(visit_labels)")}
+    return ("(SELECT verdict FROM visit_labels l WHERE l.visit_id = v.id) AS verdict, "
+            + ("(SELECT species FROM visit_labels l WHERE l.visit_id = v.id)" if named else "NULL") + " AS tagged")
+
+
 def _note_words(text: str) -> list[str]:
     """LIKE patterns for each word of a note search (all must appear, in any order or case)."""
     def esc(w: str) -> str:
@@ -171,10 +180,34 @@ class LogReader:
                 params.append(prefix + "%")
         return "(" + " OR ".join(clauses) + ")", params
 
+    def _tagged_taxon(self, db: sqlite3.Connection, taxon: str, col: str, keep_false: bool = False) -> tuple[str, list]:
+        """SQL matching a taxon in the visits table by what the owner tagged each visit as, for listing
+        (counts use _as_tagged, the same rules): one the owner named matches by that name, not the
+        logged one; one tagged 'false' matches nothing, or its logged name if `keep_false`; any other
+        as logged. "swoop" says how a visit was caught, not what it was, so it always goes by the log."""
+        logged, params = self._taxon(taxon, col)
+        if "visit_labels" not in _tables(db) or taxon.strip().lower() == "swoop":
+            return logged, params
+        named = "species" in {r[1] for r in db.execute("PRAGMA table_info(visit_labels)")}
+        clause, name_params = self._taxon(taxon)
+        names = [r[0] for r in db.execute("SELECT DISTINCT species FROM visit_labels WHERE species IS NOT NULL")
+                 ] if named else []
+        meant = [n for n in names  # the owner's names that are of this taxon
+                 if db.execute(f"SELECT 1 FROM (SELECT ? AS label, ? AS grp, ? AS taxonomy) WHERE {clause}",
+                               (n, *_named_as(db, n), *name_params)).fetchone()]
+        other = [c for c in ("species IS NOT NULL" if named else "", "" if keep_false else "verdict = 'false'") if c]
+        sql = f"({logged}" + (f" AND {col}id NOT IN (SELECT visit_id FROM visit_labels WHERE {' OR '.join(other)})"
+                              if other else "") + ")"
+        if meant:
+            sql += (f" OR {col}id IN (SELECT visit_id FROM visit_labels WHERE verdict != 'false'"
+                    f" AND species IN ({', '.join('?' * len(meant))}))")
+        return f"({sql})", [*params, *meant]
+
     def _where(self, t0: float, t1: float, names: list[str], taxon: str | None, min_score: float,
                col: str = "") -> tuple[str, list]:
-        """Visits overlapping [t0, t1] on these cameras, optionally of a taxon / above a score.
-        Shown and hidden (suppressed) visits alike: callers add `_shown`."""
+        """Visits overlapping [t0, t1] on these cameras, optionally of a taxon (as the rows name it: see
+        _tagged_taxon to follow the owner's tags) / above a score. Shown and hidden (suppressed) visits
+        alike: callers add `_shown`."""
         sql = [f"{col}started_at <= ?", f"{col}ended_at >= ?", f"{col}camera IN ({', '.join('?' * len(names))})"]
         params: list = [self._iso(t1), self._iso(t0), *names]
         if taxon:

@@ -62,7 +62,15 @@ Asking for `songbirds` means all of them (a union), so counts, the brief and ale
 meaning. Woodpeckers aren't songbirds: they're a bird group of their own. Tagging a songbird with a
 species ("house finch") or a subgroup ("finch") files it in the subgroup, and that's "more precise",
 not a wrong species. Old visits keep the group they were logged under, but a tag naming a species
-counts in its subgroup. The tag model learns a subgroup once it has 8 tagged training boxes; until
+counts in its subgroup.
+
+**Your tags decide what a visit is.** Counts, the visit lists, the map, the species menu and the ask
+box all go by the name you gave a visit, so one logged `animal` that you tagged `woodpeckers` is found
+under woodpeckers and shown as that (`tagged`; `label` keeps what the log called it). A visit tagged
+false matches no species, but stays in the unfiltered list; on the map it stays under its logged name.
+`swoop` always lists every swoop, whatever it was tagged.
+
+The tag model learns a subgroup once it has 8 tagged training boxes; until
 then those boxes count as songbirds, and the nightly comparison scores subgroups as songbirds so a
 model that has learned finches isn't judged against one that hasn't on finer names. SpeciesNet has
 no Townsend's warbler: tag those `warblers`. `overlapping` finds visits that

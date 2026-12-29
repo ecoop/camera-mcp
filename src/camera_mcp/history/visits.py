@@ -18,6 +18,7 @@ from camera_mcp.history.base import (
     _has_column,
     _note_words,
     _tables,
+    _tag_cols,
     at_once,
     parse_when,
 )
@@ -32,7 +33,9 @@ class VisitQueries:
                     tag: str | None = None, taxon: str | None = None, overlapping: str | None = None,
                     min_score: float = 0.0, limit: int = 50, include_suppressed: bool = False,
                     favorites_only: bool = False, before_id: int | None = None, note: str | None = None) -> dict:
-        """Visits overlapping the window, newest first. Visits the unnamed-visit gate hid (likely
+        """Visits overlapping the window, newest first. `taxon` and `overlapping` go by the owner's tags,
+        as counts do (see _tagged_taxon): a visit they named matches that name (and shows it as
+        `tagged`), and one tagged false matches no taxon. Visits the unnamed-visit gate hid (likely
         leaves, see gate.py) are left out and counted in `hidden`, unless `include_suppressed`.
         `favorites_only`: just the starred ones, from any time (the window is ignored) and hidden
         or not: a favourite is a keeper wherever it is. `note`: starred visits whose note has every
@@ -50,9 +53,12 @@ class VisitQueries:
             include_suppressed = True
         names = self._camera_names(cameras, tag)
         with closing(self._db()) as db:
-            where, params = self._where(t0, t1, names, taxon, min_score, col="v.")
+            where, params = self._where(t0, t1, names, None, min_score, col="v.")
+            if taxon:
+                clause, p = self._tagged_taxon(db, taxon, "v.")
+                where, params = f"{where} AND {clause}", [*params, *p]
             if overlapping:
-                clause, p = self._taxon(overlapping, "o.")
+                clause, p = self._tagged_taxon(db, overlapping, "o.")
                 where += (" AND EXISTS (SELECT 1 FROM visits o WHERE o.camera = v.camera AND o.id != v.id"
                           f" AND o.started_at <= v.ended_at AND o.ended_at >= v.started_at AND {clause})")
                 params += p
@@ -68,9 +74,7 @@ class VisitQueries:
             if before_id is not None:  # keyset paging: stable while new visits arrive at the top
                 where += " AND (v.started_at, v.id) < (SELECT started_at, id FROM visits WHERE id = ?)"
                 params = [*params, before_id]
-            verdict = ("(SELECT verdict FROM visit_labels l WHERE l.visit_id = v.id)"  # a human's label, if any
-                       if "visit_labels" in _tables(db) else "NULL")
-            rows = db.execute(f"SELECT v.*, {verdict} AS verdict, {_fav_cols(db)} FROM visits v WHERE {where}"
+            rows = db.execute(f"SELECT v.*, {_tag_cols(db)}, {_fav_cols(db)} FROM visits v WHERE {where}"
                               " ORDER BY v.started_at DESC, v.id DESC LIMIT ?",
                               (*params, max(1, min(limit, 500)))).fetchall()
             return {
@@ -81,14 +85,14 @@ class VisitQueries:
             }
 
     def _visit_out(self, r) -> dict:
-        """One visits row (with its `verdict`) as find_visits returns it."""
+        """One visits row (with its tag, _tag_cols) as find_visits returns it."""
         return {
             "id": r["id"], "camera": r["camera"],
             "started": self._local(r["started_at"]), "last_seen": self._local(r["ended_at"]),
             "still_there": bool(_get(r, "open", 0)), "label": r["label"], "group": r["grp"],
             "score": r["score"], "max_at_once": at_once(r), "frames": r["frames"],
             "has_thumbnail": r["thumbnail"] is not None, "clip": r["clip"],
-            "suppressed": _get(r, "suppressed"), "verdict": r["verdict"],
+            "suppressed": _get(r, "suppressed"), "verdict": r["verdict"], "tagged": r["tagged"],
             "favorite": {"kind": _get(r, "fav_kind"), "clip_at": _get(r, "fav_at"), "note": _get(r, "fav_note"),
                          "with": sorted(int(i) for i in (_get(r, "fav_with") or "").split(",") if i)}
             if _get(r, "fav_kind") else None,  # with: the other visits its note covers
@@ -99,10 +103,8 @@ class VisitQueries:
         if not ids:
             return []
         with closing(self._db()) as db:
-            verdict = ("(SELECT verdict FROM visit_labels l WHERE l.visit_id = v.id)"
-                       if "visit_labels" in _tables(db) else "NULL")
             rows = {r["id"]: r for r in db.execute(
-                f"SELECT v.*, {verdict} AS verdict, {_fav_cols(db)} FROM visits v WHERE v.id IN ({','.join('?' * len(ids))})",
+                f"SELECT v.*, {_tag_cols(db)}, {_fav_cols(db)} FROM visits v WHERE v.id IN ({','.join('?' * len(ids))})",
                 ids)}
         return [self._visit_out(rows[i]) for i in ids if i in rows]
 
@@ -194,18 +196,22 @@ class VisitQueries:
         """The taxon filter values worth offering in the UI, as taxa `find_visits` accepts.
 
         With `restrict` set (the site's `menu_species`), exactly those, in that order — a curated
-        menu the operator pins. Otherwise derived from the log: the distinct `grp` values actually
-        logged, most frequent first, plus any applicable UNIONS (e.g. "night-critters" once a
-        raccoon, skunk or opossum has been seen). Empty when there's no visit log yet."""
+        menu the operator pins. Otherwise derived from the log: the distinct groups actually
+        seen, as the owner tagged them (_as_tagged), most frequent first, plus any applicable UNIONS
+        (e.g. "night-critters" once a raccoon, skunk or opossum has been seen). Empty when there's no visit log yet."""
         if restrict:
             return list(restrict)
         try:
             with closing(self._db()) as db:
-                rows = db.execute("SELECT grp, COUNT(*) n FROM visits WHERE grp IS NOT NULL AND grp != ''"
-                                  " GROUP BY grp ORDER BY n DESC, grp").fetchall()
+                tagged, params = self._as_tagged(db)
+                rows = db.execute(f"SELECT grp, COUNT(*) n FROM {tagged} WHERE grp IS NOT NULL AND grp != ''"
+                                  " GROUP BY grp ORDER BY n DESC, grp", params).fetchall()
+                swoops = db.execute("SELECT 1 FROM visits WHERE grp = 'swoop' LIMIT 1").fetchone()
         except HistoryError:
             return []  # no log yet: the monitor hasn't run
         observed = [r["grp"] for r in rows]
+        if swoops and "swoop" not in observed:
+            observed.append("swoop")  # lists every swoop, even once each is tagged as something
         seen = set(observed)
         unions = [u for u, members in UNIONS.items() if seen.intersection(members)]
         return unions + [g for g in observed if g not in unions]  # "songbirds" is a union and a group: once

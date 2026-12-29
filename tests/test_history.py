@@ -226,6 +226,38 @@ def test_counts_follow_the_owners_tags(log):
     assert len(history.find_visits("48h")["visits"]) == 7  # find_visits still lists them all, with their tags
 
 
+def test_lists_follow_the_owners_tags_like_counts(log):
+    """A visit the owner named is listed under that name (and no longer under the logged one), as it's
+    counted; one tagged false matches no taxon but stays in the plain list. The menu offers the names."""
+    history, data = log
+    by_label = {(v["camera"], v["label"]): v["id"] for v in history.find_visits("48h")["visits"]}
+    finch, cat, bird = (by_label["backyard", n] for n in ("house finch", "domestic cat", "bird"))
+    raccoon = by_label["east_deck", "northern raccoon"]
+    assert "woodpeckers" not in history.observed_taxa()
+    store = Store(data / "monitor.db")
+    store.set_visit_label(finch, "false")
+    store.set_visit_label(cat, "wrong_species", species="northern raccoon")
+    store.set_visit_label(bird, "real", species="woodpeckers")
+    store.set_visit_label(raccoon, "real")  # no name: as logged
+    store.close()
+
+    def ids(taxon, **kw):
+        found = history.find_visits("48h", taxon=taxon, **kw)
+        assert found["total"] == len(found["visits"])
+        return {v["id"] for v in found["visits"]}
+
+    assert ids("woodpeckers") == {bird}
+    assert ids("cat") == set() and ids("raccoon") == {cat, raccoon}
+    assert ids("songbirds") == set() and finch in ids(None) and finch not in ids("bird")
+    for taxon in ("woodpeckers", "cat", "raccoon", "night-critters", "songbirds", "jays", "bird"):
+        assert len(ids(taxon)) == history.activity_summary("48h", taxon=taxon)["total_visits"], taxon
+    assert ids("raccoon", overlapping="cat") == set()  # overlapping goes by the tags too
+    shown = history.visits_by_id([bird, raccoon])
+    assert [(v["label"], v["tagged"]) for v in shown] == [("bird", "woodpeckers"), ("northern raccoon", None)]
+    menu = history.observed_taxa()
+    assert "woodpeckers" in menu and "cat" not in menu
+
+
 def test_monitor_status(log):
     history, _ = log
     status = {s["camera"]: s for s in history.monitor_status()}
