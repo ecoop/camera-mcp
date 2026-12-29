@@ -41,7 +41,7 @@ READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotent
 METADATA_TOOLS = ("find_visits", "activity_summary", "monitor_status", "analysis_health")
 METADATA_LIMIT, METADATA_MAX_LIMIT = 20, 50
 VISIT_FIELDS = ("id", "camera", "started", "last_seen", "still_there", "label", "group", "score", "max_at_once",
-                "frames", "suppressed", "verdict", "has_thumbnail", "favorite")
+                "frames", "suppressed", "verdict", "tagged", "has_thumbnail", "favorite")
 
 
 class CameraInfo(BaseModel):
@@ -139,7 +139,9 @@ def build_server(cameras: dict[str, Camera], history: History | None = None, dat
                           min_score: float = 0.0, limit: int = METADATA_LIMIT if metadata_only else 50,
                           include_suppressed: bool = False, note: str | None = None) -> dict[str, Any]:
         """Animal visits in a stretch of time, newest first, with how much of it each camera was watched.
-        Use for which / when / show-me questions.
+        Use for which / when / show-me questions. taxon and overlapping follow the owner's tags, as
+        activity_summary's counts do: a visit they named matches that name (`tagged`; `label` is what
+        the log called it), and one tagged false matches no taxon.
 
         Args:
             since: start: ISO time or a duration ago (15m, 4h, 3d, 2w), today, yesterday

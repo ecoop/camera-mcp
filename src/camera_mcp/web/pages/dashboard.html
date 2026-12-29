@@ -517,9 +517,9 @@ function tileHTML(x){return `<a class="tile${x.suppressed?' sup':''}" href="#" d
     ` data-verdict="${x.verdict||''}" data-sup="${x.suppressed||''}" data-fav="${x.favorite?x.favorite.kind:''}"`+
     ` data-favat="${x.favorite&&x.favorite.clip_at!=null?x.favorite.clip_at:''}"`+
     ` data-note="${esc(x.favorite&&x.favorite.note||'')}" data-with="${x.favorite?(x.favorite.with||[]).join(','):''}">`+
-    `<img loading="lazy" src="/media/visit/${x.id}/thumb" alt="${esc(x.label)}" onerror="this.outerHTML='<div class=nopic>no picture saved</div>'">`+
+    `<img loading="lazy" src="/media/visit/${x.id}/thumb" alt="${esc(x.tagged||x.label)}" onerror="this.outerHTML='<div class=nopic>no picture saved</div>'">`+
     (x.suppressed?`<span class="badge">hidden: ${x.suppressed.replace('_',' ')}</span>`:'')+`<span class="vpill"></span>`+
-    `<div class="meta"><div class="sp">${esc(x.label)}${x.max_at_once>1?' ×'+x.max_at_once:''}`+
+    `<div class="meta"><div class="sp"${x.tagged?` title="the log said ${esc(x.label)}"`:''}>${esc(x.tagged||x.label)}${x.max_at_once>1?' ×'+x.max_at_once:''}`+
     `</div>`+
     `<div class="sub">${x.camera} &middot; ${(x.started||'').slice(5,16).replace('T',' ')}</div>`+
     (x.favorite&&x.favorite.note?`<div class="note" title="${esc(x.favorite.note)}">${esc(x.favorite.note)}</div>`:'')+`</div></a>`;}
@@ -560,7 +560,7 @@ async function loadMap(){const cam=$('#camera').value, dots=$('#mapdots'), stage
   vs.slice().reverse().forEach(v=>{MAPV[v.id]=v; const k=v.verdict||'none'; counts[k]=(counts[k]||0)+1;  // newest on top
     const el=document.createElement('div'); el.className='mdot v-'+k+(String(v.id)===String(curVisit)?' cur':''); el.dataset.id=v.id;
     el.style.left=(v.x*100)+'%'; el.style.top=(v.y*100)+'%';
-    el.addEventListener('mousemove',e=>{const w=MAPV[v.id];showTip(e,`<b>${esc(w.label)}</b> &middot; #${w.id}<br>${(w.started||'').slice(5,16).replace('T',' ')} &middot; ${w.frames} frames<br>your label: ${VLABEL[w.verdict||'none']}${w.suppressed?'<br>hidden: '+w.suppressed:''}${w.spread>0.05?'<br><i>boxes in more than one place; the dot is its most confident box</i>':''}`);});
+    el.addEventListener('mousemove',e=>{const w=MAPV[v.id];showTip(e,`<b>${esc(w.tagged||w.label)}</b> &middot; #${w.id}<br>${(w.started||'').slice(5,16).replace('T',' ')} &middot; ${w.frames} frames<br>your label: ${VLABEL[w.verdict||'none']}${w.suppressed?'<br>hidden: '+w.suppressed:''}${w.spread>0.05?'<br><i>boxes in more than one place; the dot is its most confident box</i>':''}`);});
     el.addEventListener('mouseleave',hideTip);
     el.onclick=()=>{hideTip(); openMapDot(v.id);};
     dots.appendChild(el);});

@@ -300,3 +300,23 @@ def test_a_whole_frame_camera_records_the_whole_frame():
     from camera_mcp.store import roi_json
     assert roi_json(None) == "[0.0, 0.0, 1.0, 1.0]" and visit_roi(roi_json(None), Camera("c", "x", roi=(0.1, 0.1, 0.5, 0.5))) is None
     assert visit_roi(None, Camera("c", "x", roi=(0.1, 0.1, 0.5, 0.5))) == (0.1, 0.1, 0.5, 0.5)
+
+
+def test_the_map_filters_by_tag_but_keeps_false_visits_and_swoops_stay_swoops(tmp_path):
+    """The map's species filter goes by the owner's name too, but a false visit stays under its logged
+    name (the map has a switch for those); "swoop" lists every swoop, even one named a hawk."""
+    store = Store(tmp_path / "monitor.db")
+    a = _tagged_visit(store, "yard", [[(0.1, 0.1, 0.2, 0.2, 0.8)]], NOW - 600)
+    b = _tagged_visit(store, "yard", [[(0.1, 0.1, 0.2, 0.2, 0.8)]], NOW - 500)
+    store.set_visit_label(a, "real", species="woodpeckers")
+    store.set_visit_label(b, "false")
+    swoop = store.add_swoop("yard", NOW - 400, NOW - 399, 3, clip=None, thumbnail=None)
+    store.set_visit_label(swoop, "real", species="hawks")
+    store.close()
+    h = History(tmp_path / "monitor.db", {"yard": Camera("yard", "x")}, Site(timezone="UTC"))
+    logged = h.visits_by_id([a])[0]["group"]
+    (dot,) = h.label_map("yard", since="1h", taxon="woodpeckers")["visits"]
+    assert dot["id"] == a and dot["tagged"] == "woodpeckers"
+    assert [v["id"] for v in h.label_map("yard", since="1h", taxon=logged)["visits"]] == [b]
+    assert [v["id"] for v in h.find_visits("1h", taxon="swoop")["visits"]] == [swoop]
+    assert "swoop" in h.observed_taxa()

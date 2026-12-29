@@ -138,7 +138,7 @@ def _notable(history: History, since: str, data_dir, limit: int = 6):
     for v in sorted(picked.values(), key=lambda v: v["started"], reverse=True)[:limit]:
         try:
             data, _ = history.visit_thumbnail(v["id"], data_dir)
-            out.append((data, f"{v['label']} {v['camera']} {v['started'][11:16]}"))
+            out.append((data, f"{v.get('tagged') or v['label']} {v['camera']} {v['started'][11:16]}"))
         except HistoryError:
             continue
     return out
