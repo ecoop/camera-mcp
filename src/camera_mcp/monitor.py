@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
@@ -48,6 +49,7 @@ from camera_mcp.config import (Camera, ConfigError, default_config_path, default
 from camera_mcp.detect import Detector, SpeciesNetDetector, available
 from camera_mcp.finder import located
 from camera_mcp.gate import GateRules, in_zones, judge
+from camera_mcp.hours import HOURS_FILE, apply_hours, load_hours
 from camera_mcp.motion import MotionDetector, MotionWindows, Window
 from camera_mcp.probe import ProbeError, probe_stream
 from camera_mcp.recorder import _tail, stop_process, stop_stale_recorder, watcher_args
@@ -83,7 +85,7 @@ BACKOFF = (2, 5, 10, 30, 60)  # seconds between reconnect attempts
 STATUS_EVERY = 5.0  # seconds between status writes while watching
 PRUNE_EVERY = 10.0  # seconds between clearing old segments out of a camera's ring buffer
 OPEN_VISIT_LAG = 300.0  # with analysis further behind than this, an open visit alone doesn't queue footage
-PAUSE_RECHECK = 30.0  # seconds between clock checks while a camera is outside its active window
+PAUSE_RECHECK = 5.0  # seconds between clock checks while a camera is outside its active window
 SHUTDOWN_SECONDS = 120.0  # at most this long, after stopping, to save open visits and their media
 
 
@@ -1047,6 +1049,31 @@ class Monitor:
         self.analyzer = Analyzer(detector, self.stop, self.store) if detector else None
         for w in self.workers:
             w.analyzer = self.analyzer
+        self._hours_seen = self._hours_stamp()
+
+    def _hours_stamp(self) -> int:
+        try:
+            return (self.data_dir / HOURS_FILE).stat().st_mtime_ns
+        except OSError:
+            return 0
+
+    def refresh_hours(self) -> None:
+        """Take on recording times saved on the dashboard since the last look (hours.py). Each worker
+        checks its camera's window all the time, so it pauses or starts by itself. A file that can't
+        be read changes nothing."""
+        if (stamp := self._hours_stamp()) == self._hours_seen:
+            return
+        self._hours_seen = stamp
+        try:
+            hours = load_hours(self.data_dir)
+        except ConfigError as e:
+            log.error("camera times not changed: %s", e)
+            return
+        for w in self.workers:
+            h = hours.get(w.camera.name)
+            if h is not None and h.active != w.camera.active:
+                log.info("%s: now records %s (was %s)", w.camera.name, h.active or "all day", w.camera.active or "all day")
+                w.camera = replace(w.camera, active=h.active)
 
     def run(self, duration: float | None = None) -> None:
         """Watch until stopped, until `duration` seconds pass, or until every file source ends."""
@@ -1058,6 +1085,7 @@ class Monitor:
                          daemon=True).start()
         deadline = time.monotonic() + duration if duration else None
         while not all(w.done for w in self.workers):
+            self.refresh_hours()
             if self.stop.wait(0.5) or deadline and time.monotonic() >= deadline:
                 break
         self.stop.set()
@@ -1095,7 +1123,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
-        cameras = load_cameras(args.config, zones=args.data_dir / "zones.json")
+        cameras = apply_hours(load_cameras(args.config, zones=args.data_dir / "zones.json"), args.data_dir)
     except ConfigError as e:
         print(f"camera-monitor: {e}", file=sys.stderr)
         raise SystemExit(2) from None

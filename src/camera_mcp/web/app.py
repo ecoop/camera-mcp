@@ -9,14 +9,16 @@ from pathlib import Path
 from starlette.applications import Starlette
 
 from camera_mcp.config import ConfigError, default_config_path, default_data_dir, load_cameras, load_site
-from camera_mcp.web import alerts, askbox, live, media, pages, tags, visits, zones
+from camera_mcp.web import alerts, askbox, hours, live, media, pages, tags, visits, zones
+from camera_mcp.hours import apply_hours
 from camera_mcp.web.context import Context
 
 
 def build_app(cameras: dict, data_dir: Path, site=None, config: Path | None = None) -> Starlette:
     ctx = Context(cameras, data_dir, site, config)
     return Starlette(routes=[*pages.routes(ctx), *visits.routes(ctx), *askbox.routes(ctx), *zones.routes(ctx),
-                             *media.routes(ctx), *tags.routes(ctx), *live.routes(ctx), *alerts.routes(ctx)])
+                             *media.routes(ctx), *tags.routes(ctx), *live.routes(ctx), *alerts.routes(ctx),
+                             *hours.routes(ctx)])
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -34,6 +36,7 @@ def main(argv: list[str] | None = None) -> None:
     data_dir = args.data_dir or default_data_dir()
     try:
         cameras = load_cameras(args.config, require_login=False, zones=data_dir / "zones.json")
+        apply_hours(cameras, data_dir)
         site = load_site(args.config)
     except ConfigError as e:
         raise SystemExit(f"web: {e}")

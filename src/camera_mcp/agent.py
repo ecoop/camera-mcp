@@ -29,6 +29,7 @@ import anyio
 from camera_mcp.config import ConfigError, default_config_path, default_data_dir, load_cameras, load_site
 from camera_mcp.credentials import read_credentials_file
 from camera_mcp.history import History
+from camera_mcp.hours import apply_hours
 from camera_mcp.server import METADATA_TOOLS
 
 SERVER = "cameras"
@@ -137,7 +138,7 @@ def run_job(name: str, config: Path, data_dir: Path, email: bool = False, query=
     settings = email_settings() if email else None
     if email and not settings:
         raise AgentError("--email needs the mail settings (SMTP_HOST, SMTP_FROM, SMTP_TO)")
-    cameras = load_cameras(str(config), require_login=False)
+    cameras = apply_hours(load_cameras(str(config), require_login=False), data_dir)
     history = History(data_dir / "monitor.db", cameras, load_site(str(config)))
     system = ("You write a scheduled report about the home cameras for their owner, delivered by email "
               "as plain text. Use the tools; never guess at what the log holds. Times you receive are "

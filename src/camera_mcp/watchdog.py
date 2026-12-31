@@ -24,6 +24,7 @@ from pathlib import Path
 
 from camera_mcp.config import ConfigError, default_config_path, default_data_dir, load_cameras, load_site
 from camera_mcp.history import History
+from camera_mcp.hours import apply_hours, load_hours
 from camera_mcp.times import epoch
 
 OFFLINE_AFTER = 20 * 60  # seconds without video, inside watch hours, before a camera counts as offline
@@ -40,9 +41,11 @@ def read_status(db_path: Path) -> dict[str, dict]:
 
 
 def offline_changes(cameras: dict, status: dict[str, dict], now: float, tz,
-                    alerted: dict[str, str]) -> tuple[dict[str, str], list[str], set[str]]:
+                    alerted: dict[str, str],
+                    set_at: dict[str, float] | None = None) -> tuple[dict[str, str], list[str], set[str]]:
     """Which cameras just went offline (name -> why), which alerted ones have video again, and which
-    should have been watched all along (inside their watch hours for the whole OFFLINE_AFTER)."""
+    should have been watched all along (inside their watch hours for the whole OFFLINE_AFTER, with no
+    change to those hours since: `set_at`, epoch seconds by camera)."""
     local = lambda t: datetime.fromtimestamp(t, tz)  # noqa: E731
     down, back, due = {}, [], set()
     for name, cam in cameras.items():
@@ -51,7 +54,8 @@ def offline_changes(cameras: dict, status: dict[str, dict], now: float, tz,
         st = status.get(name) or {"state": "never seen by the monitor", "error": None, "last_frame": None}
         last = st["last_frame"]
         silent = last is None or now - last > OFFLINE_AFTER
-        if cam.is_active(local(now)) and cam.is_active(local(now - OFFLINE_AFTER)):
+        settled = now - (set_at or {}).get(name, 0.0) > OFFLINE_AFTER  # just told to record: give it time
+        if settled and cam.is_active(local(now)) and cam.is_active(local(now - OFFLINE_AFTER)):
             due.add(name)
         if silent and name in due and name not in alerted:
             since = f"since {local(last):%-I:%M%p}".lower() if last else "yet"
@@ -77,14 +81,16 @@ def check_offline(config: Path, data_dir: Path, dry_run: bool = False, now: floa
     from camera_mcp.mailer import alert_recipient, email_settings, send_email
 
     now = time.time() if now is None else now
-    cameras = load_cameras(str(config), require_login=False)
+    cameras = apply_hours(load_cameras(str(config), require_login=False), data_dir)
+    set_at = {name: h.set_at for name, h in load_hours(data_dir).items()}
     tz = load_site(str(config)).tz()
     state_path = data_dir / STATE
     try:
         alerted = json.loads(state_path.read_text()).get("offline", {})
     except (OSError, ValueError):
         alerted = {}
-    down, back, due = offline_changes(cameras, read_status(data_dir / "monitor.db"), now, tz, alerted)
+    down, back, due = offline_changes(cameras, read_status(data_dir / "monitor.db"), now, tz, alerted,
+                                      set_at)
     if not down and not back:
         return ""
     body = offline_message(down, back, due, alerted)
