@@ -95,7 +95,7 @@ button.hrs{cursor:pointer;text-decoration:underline dotted;text-underline-offset
 #livebig img{display:block;width:min(86vw,1280px);aspect-ratio:16/9;object-fit:contain;background:#000;border-radius:12px 12px 0 0}
 #livebig .meta{font-family:var(--mono);font-size:.75rem;color:var(--muted);padding:.4rem .7rem}
 .stage.pan{cursor:grab} .stage.panning{cursor:grabbing}
-.pz{position:relative;transform-origin:0 0;line-height:0;will-change:transform}
+.pz{position:relative;transform-origin:0 0;line-height:0}
 .pz img,.pz video{display:block;max-width:86vw;max-height:76vh}
 .pz img.small{width:min(86vw,900px);height:auto;max-height:76vh;object-fit:contain}  /* the thumbnail, when there's no full frame */
 .clipx.clipfull{right:2.8rem}
@@ -237,7 +237,9 @@ dialog .vmeta a{color:var(--accent);cursor:pointer}
 .askset button{font-family:var(--mono);font-size:.72rem;background:none;color:var(--accent);border:1px solid var(--accent);
   border-radius:6px;padding:.1rem .55rem;cursor:pointer}
 .boxov{position:absolute;top:0;left:0;pointer-events:none;display:none}
-.boxov rect{fill:none;stroke:#ff3b30;stroke-width:2;vector-effect:non-scaling-stroke}
+/* A box's line lies wholly outside it (fitBoxes), so a thick one never covers the animal, and keeps its
+   thickness on screen at any zoom (--z). */
+.boxov rect{fill:none;stroke:#ff3b30;stroke-width:calc(2px / var(--z,1));vector-effect:non-scaling-stroke}
 .boxov text{fill:#ff3b30;font-family:var(--mono);font-size:3.2px;paint-order:stroke;
   stroke:rgba(0,0,0,.55);stroke-width:.6px;dominant-baseline:text-after-edge}
 .boxbtn{border:1px solid var(--line);border-radius:6px;padding:.15rem .5rem;color:var(--muted);background:none;font-family:var(--mono);font-size:.72rem;cursor:pointer}
@@ -245,7 +247,7 @@ dialog .vmeta a{color:var(--accent);cursor:pointer}
 /* tags on single boxes: colour = the box's tag; dashed = taken from the visit's tag; thick = selected */
 .boxov rect.t-real{stroke:#34c759} .boxov rect.t-false{stroke:#9a9aa0} .boxov rect.t-wrong_species{stroke:#ff9f0a}
 .boxov text.t-real{fill:#34c759} .boxov text.t-false{fill:#c7c7cc} .boxov text.t-wrong_species{fill:#ff9f0a}
-.boxov rect.inh{stroke-dasharray:6 4} .boxov rect.sel{stroke-width:4}
+.boxov rect.inh{stroke-dasharray:calc(6px / var(--z,1)) calc(4px / var(--z,1))} .boxov rect.sel{stroke-width:calc(4px / var(--z,1))}
 dialog .boxtag{font-family:var(--mono);font-size:.72rem;color:var(--muted);display:flex;gap:.35rem;align-items:center;flex-wrap:wrap;width:100%}
 #tgts{display:contents}
 .tgt{border:1px solid var(--line);border-radius:999px;padding:.12rem .55rem;background:none;color:var(--muted);font-family:var(--mono);font-size:.72rem;cursor:pointer}
@@ -835,7 +837,11 @@ $('#lblset').querySelectorAll('.lblbtn').forEach(b=>b.onclick=()=>{const v=b.dat
 // A visit opens on a full-res still (zoom/pan); "clip" swaps to the video. Boxes on by default.
 let curVisit=null, curClip=false, mode='image', boxesOn=true, boxData=null, stillFB=false;
 let zs=1, ztx=0, zty=0;
-function applyZoom(){$('#pz').style.transform='translate('+ztx+'px,'+zty+'px) scale('+zs+')';}
+// will-change keeps a zoom or drag smooth, but lets the browser go on stretching its unzoomed copy: it's
+// dropped once the picture stops, so what's zoomed into is drawn again, sharp.
+function applyZoom(){const p=$('#pz'); p.style.willChange='transform'; clearTimeout(applyZoom.t);
+  applyZoom.t=setTimeout(()=>{p.style.willChange='';},200);
+  p.style.transform='translate('+ztx+'px,'+zty+'px) scale('+zs+')'; fitBoxes();}
 function resetZoom(){zs=1;ztx=0;zty=0;applyZoom();}
 function activeMedia(){return mode==='video'?$('#clip video'):$('#still');}
 // Show/hide by hand: the case-by-case override of the gate and exclusion zones.
@@ -971,10 +977,20 @@ function drawBoxes(){const svg=$('#boxov'), m=activeMedia();
   const f=shownFrame(); let s='';
   (f.boxes||[]).forEach(b=>{const x=b.x*100,y=b.y*100,w=b.w*100,h=b.h*100, t=b.tag;
     const cls=(t?'t-'+t.verdict:'t-none')+(t&&t.source==='visit'?' inh':'')+(selBox&&selBox.ts===f.ts&&selBox.i===b.i?' sel':'');
-    s+='<rect class="'+cls+'" x="'+x.toFixed(2)+'" y="'+y.toFixed(2)+'" width="'+w.toFixed(2)+'" height="'+h.toFixed(2)+'"/>';
-    if(b.conf!=null)s+='<text class="'+cls+'" x="'+x.toFixed(2)+'" y="'+Math.max(3.2,y).toFixed(2)+'">'+Math.round(b.conf*100)+'%'+
+    s+='<rect class="'+cls+'" data-box="'+[x,y,w,h].join()+'"/>';
+    if(b.conf!=null)s+='<text class="'+cls+'" x="'+x.toFixed(2)+'" y="'+y+'" data-y="'+y+'">'+Math.round(b.conf*100)+'%'+
       (t?' '+TAGMARK[t.verdict]:'')+'</text>';});  // the species is in the tag bar: long names don't fit here
-  svg.innerHTML=s; svg.style.display='block'; renderBoxTag();}
+  svg.innerHTML=s; svg.style.display='block'; fitBoxes(); renderBoxTag();}
+// Put each box's line just outside it: the rect drawn is the box grown by half the line's thickness. At
+// the picture's edge there's no outside, so there the line stays just within the picture. The labels sit
+// above the line.
+function fitBoxes(){const svg=$('#boxov'), W=parseFloat(svg.style.width), H=parseFloat(svg.style.height); svg.style.setProperty('--z',zs);
+  if(!W||!H)return; let line=0;
+  svg.querySelectorAll('rect[data-box],text[data-y]').forEach(el=>{
+    if(el.tagName==='text'){el.setAttribute('y',Math.max(3.2,+el.dataset.y-line/H*100)); return;}  // follows its own box's rect
+    line=(el.classList.contains('sel')?4:2)/zs; const [x,y,w,h]=el.dataset.box.split(',').map(Number), px=line/2/W*100, py=line/2/H*100;
+    const l=Math.max(px,x-px), t=Math.max(py,y-py), r=Math.min(100-px,x+w+px), b=Math.min(100-py,y+h+py);
+    el.setAttribute('x',l); el.setAttribute('y',t); el.setAttribute('width',Math.max(0,r-l)); el.setAttribute('height',Math.max(0,b-t));});}
 // ---- tags on single boxes: click a box on the still, tag it below; "next box to tag" walks the revisit list
 const TAGTXT={real:'real',false:'false',wrong_species:'wrong sp.'}, TAGMARK={real:'✓',false:'✗',wrong_species:'≠'};
 let selBox=null, SPP=false, BOXQ=null;

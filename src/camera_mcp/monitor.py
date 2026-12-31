@@ -47,6 +47,7 @@ from camera_mcp.capture import FFMPEG
 from camera_mcp.config import (Camera, ConfigError, default_config_path, default_data_dir, find_camera, load_cameras,
                                load_site)
 from camera_mcp.detect import Detector, SpeciesNetDetector, available
+from camera_mcp.draw import outline
 from camera_mcp.finder import located
 from camera_mcp.gate import GateRules, in_zones, judge
 from camera_mcp.hours import HOURS_FILE, apply_hours, load_hours
@@ -162,7 +163,7 @@ def alert_photo(full: np.ndarray, box: tuple[float, float, float, float] | None)
     img = full.copy()
     x0, y0 = round(box[0] * w), round(box[1] * h)
     x1, y1 = round((box[0] + box[2]) * w), round((box[1] + box[3]) * h)
-    cv2.rectangle(img, (x0, y0), (x1, y1), (230, 40, 40), max(2, round(w / 640)))  # RGB red
+    outline(img, (x0, y0, x1, y1), (230, 40, 40), max(2, round(w / 640)))  # RGB red
     cw = min(w, max(640, 4 * (x1 - x0)))  # the box with room around it, at least phone-screen sized
     ch = min(h, max(480, 4 * (y1 - y0)))
     cx = min(max((x0 + x1) // 2 - cw // 2, 0), w - cw)

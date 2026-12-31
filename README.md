@@ -356,6 +356,9 @@ restart, and is kept in `data/hours.json`, which then wins over the camera's `ac
 On a phone the feeds page keeps its top short: paused cameras share one chip, and the filters fold
 behind one button that says what they're set to (tap it to change them).
 
+Boxes are outlined just outside their edge, on the still, the full-res image and alert pictures, so
+even the selected box's thicker line doesn't cover the animal; zooming in doesn't thicken it.
+
 The viewer's own tools sit small and together above the tags: **▶ clip**, **☆**, **note**, **hide**, **boxes**
 and **full-res ↗**.
 
