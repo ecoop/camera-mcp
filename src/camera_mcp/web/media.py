@@ -17,6 +17,7 @@ from starlette.routing import Route
 from camera_mcp.alerts import alert_frame, any_alert_frame
 from camera_mcp.capture import CaptureError, grab_any
 from camera_mcp.config import find_camera
+from camera_mcp.draw import outline
 from camera_mcp.history import HistoryError
 from camera_mcp.web.context import Context, to_thread
 
@@ -232,7 +233,7 @@ def clip_zero(d: dict, cam) -> float | None:
 
 
 def draw_boxes(jpeg: bytes, boxes: list[dict]) -> bytes | None:
-    """`jpeg` with each box (fractions of the full frame, with `conf`) outlined in red and labelled
+    """`jpeg` with each box (fractions of the full frame, with `conf`) outlined in red (the line outside the box) and labelled
     with its confidence; line and text scale with the image so they read at full resolution. Labels
     go where they don't cover another label or box (a flock's boxes crowd together)."""
     img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
@@ -244,7 +245,7 @@ def draw_boxes(jpeg: bytes, boxes: list[dict]) -> bytes | None:
     rects = [(round(b["x"] * w), round(b["y"] * h), round((b["x"] + b["w"]) * w), round((b["y"] + b["h"]) * h))
              for b in boxes]
     for r in rects:
-        cv2.rectangle(img, r[:2], r[2:], (40, 40, 230), thick)
+        outline(img, r, (40, 40, 230), thick)
 
     def overlaps(a, b):
         return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]

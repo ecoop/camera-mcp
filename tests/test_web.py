@@ -492,7 +492,7 @@ def test_draw_boxes_outlines_each_box_in_red_at_full_resolution():
     out = cv2.imdecode(np.frombuffer(draw_boxes(jpeg.tobytes(), [{"x": 0.5, "y": 0.5, "w": 0.2, "h": 0.2,
                                                                   "conf": 0.75}]), np.uint8), cv2.IMREAD_COLOR)
     assert out.shape == (720, 1280, 3)  # full resolution kept
-    b, g, r = (int(v) for v in out[360 + 72, 640])  # on the box's left edge, halfway down
+    b, g, r = (int(v) for v in out[360 + 72, 639])  # just outside the box's left edge, halfway down
     assert r > 180 and b < 110 and g < 110  # red outline
     assert abs(int(out[100, 100][2]) - 128) < 10  # elsewhere untouched
     assert draw_boxes(b"not a jpeg", []) is None
@@ -524,7 +524,7 @@ def test_frame_boxed_draws_the_best_frames_boxes_on_the_saved_still(tmp_path):
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
     img = cv2.imdecode(np.frombuffer(r.content, np.uint8), cv2.IMREAD_COLOR)
     assert img.shape == (360, 640, 3)
-    assert img[int(0.6 * 360), int(0.6 * 640)][2] > 180  # the best (0.8) frame's box is drawn...
+    assert img[int(0.6 * 360), int(0.6 * 640) - 1][2] > 180  # the best (0.8) frame's box is drawn...
     assert abs(int(img[int(0.15 * 360), int(0.1 * 640)][2]) - 128) < 15  # ...not the weaker frame's
     assert (tmp_path / "frames" / "1-boxed.jpg").exists()  # cached: boxes never change
     assert c.get("/media/visit/99/frame/boxed").status_code == 404
@@ -966,7 +966,7 @@ def test_the_viewer_tags_single_boxes_and_names_species(client):
     assert 'id="qopt-boxes"' in page and "function nextBoxToTag" in page and "/api/labels/needs-box-tags" in page
     assert "if(moved>5||pinched||mode!=='image'||!boxesOn||!boxData)return;" in page
     assert ".sort((a,b)=>a.w*a.h-b.w*b.h)[0]" in page
-    assert ".boxov rect.inh{stroke-dasharray:6 4}" in page and "t.source==='visit'?' inh'" in page
+    assert ".boxov rect.inh{stroke-dasharray:calc(6px" in page and "t.source==='visit'?' inh'" in page
     assert "if(t&&(VIEW!=='map'||mapQ()))setTimeout(advance,350);" in page
     assert "if(d.complete){" in page and "else if(set)selBox=untaggedBox()||selBox;" in page  # every box tagged: move on
     assert "selBox=untaggedBox()||firstBox();" in page  # a visit opens with a box picked: the next to tag, else the surest
