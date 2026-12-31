@@ -150,6 +150,7 @@ class Camera:
     aliases: tuple[str, ...] = ()
     watermark: str = ""  # tiny label stamped on this camera's thumbnails; defaults to the name
     monitor: MonitorSettings = field(default_factory=MonitorSettings)
+    mac: str = ""  # its hardware address: finds it again if the router moves it (finder.py)
     needs_login: bool = False  # a host camera loaded without a login: it can't be opened
     active: str = ""  # local-time "HH:MM-HH:MM" window this camera is watched; blank: always
     motion_mask: tuple[Shape, ...] = ()  # tier-1 ignore zones: motion here never wakes analysis
@@ -206,6 +207,32 @@ class Camera:
 def _rtsp_url(host: str, login: tuple[str, str] | None) -> str:
     userinfo = ":".join(quote(part, safe="") for part in login) + "@" if login else ""
     return f"rtsp://{userinfo}{host}{MAIN_STREAM}"
+
+
+def normalize_mac(mac: str) -> str:
+    """A MAC address as 12 lowercase digits in pairs ("0:1A-2b..." and `arp`'s "0:1a:2b" match);
+    ValueError if it isn't one."""
+    parts = re.split(r"[:-]", mac.strip())
+    if len(parts) != 6 or not all(re.fullmatch(r"[0-9a-fA-F]{1,2}", p) for p in parts):
+        raise ValueError(f"not a MAC address: {mac!r}")
+    return ":".join(p.lower().zfill(2) for p in parts)
+
+
+def _mac(raw: dict, where: str, taken: dict[str, str]) -> str:
+    """The camera's `mac:`, normalized; `taken` (MAC -> camera) catches one pasted twice."""
+    if raw.get("mac") is None:
+        return ""
+    if not raw.get("host"):
+        raise ConfigError(f"{where}: mac needs a host (the address to try first)")
+    if not isinstance(raw["mac"], str):  # YAML reads some all-digit ones as a number
+        raise ConfigError(f"{where}: put the mac in quotes")
+    try:
+        mac = normalize_mac(raw["mac"])
+    except ValueError as e:
+        raise ConfigError(f"{where}: {e}") from None
+    if (other := taken.setdefault(mac, where)) != where:
+        raise ConfigError(f"{where}: {other} has the same mac")
+    return mac
 
 
 def normalize_name(name: str) -> str:
@@ -363,6 +390,7 @@ def load_cameras(
     site = _settings(MonitorSettings(), data.get("monitor") or {}, "monitor", strict=True)
     cameras: dict[str, Camera] = {}
     seen: dict[str, str] = {}  # normalized name or alias -> camera
+    macs: dict[str, str] = {}
     for i, raw in enumerate(data.get("cameras") or []):
         name = raw.get("name")
         host = raw.get("host")
@@ -384,6 +412,7 @@ def load_cameras(
         cameras[name] = Camera(
             name=name,
             source=_rtsp_url(str(host), login) if host else _expand(str(source), where),
+            mac=_mac(raw, where, macs),
             needs_login=bool(host) and login is None,
             label=str(raw.get("label", "")),
             enabled=bool(raw.get("enabled", True)),

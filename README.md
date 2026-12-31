@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-_Last updated: 2026-12-28_
+_Last updated: 2026-12-31_
 
 An MCP server and an always-on monitor for home IP cameras, built to watch for wildlife on one
 machine without saturating it.
@@ -100,6 +100,19 @@ cameras:
     label: Back fence, east
     host: 192.0.2.10
 ```
+
+A router can give a camera a new address after a power cut. To have camera-mcp find it again by
+itself, add the camera's hardware address, which never changes (`python -m camera_mcp.probe` prints
+the line for each camera):
+
+```yaml
+    host: 192.0.2.10             # tried first
+    mac: "00:00:5e:00:53:10"     # if this device isn't there, search the local network for it
+```
+
+It's checked each time the camera is opened, so a camera that takes over another's old address isn't
+recorded under the wrong name. Cameras are found with ONVIF discovery, which Tapo cameras answer
+without a login; it reaches only the local network. Reserving the addresses in the router works too.
 
 The RTSP URL is built from the host (`rtsp://<user>:<pass>@<host>/stream1`). The login is the
 Camera Account set in the Tapo app, and it never goes in a file. On macOS, store it once in the
