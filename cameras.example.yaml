@@ -76,7 +76,7 @@ cameras:
     #   motion_roi: [[0.0, 0.4, 0.3, 0.5], [0.7, 0.4, 0.3, 0.5]]
     motion_roi: [0.2, 0.4, 0.6, 0.5]
     # Watch only during these local hours (wraps midnight, so this is night-only). Blank /
-    # omitted means always. Pausing low-value cameras by day frees the detector for the rest.
+    # omitted means always. The dashboard can change it (a Live tile's times). Pausing low-value cameras by day frees the detector for the rest.
     active: "19:00-07:00"
   - name: side_gate
     label: Side gate

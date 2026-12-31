@@ -34,6 +34,7 @@ from camera_mcp.config import (
     Camera, ConfigError, default_config_path, default_data_dir, find_camera, load_cameras, load_site,
 )
 from camera_mcp.history import GROUP_BY, History, HistoryError
+from camera_mcp.hours import apply_hours
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
@@ -237,6 +238,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     try:
         cameras = load_cameras(args.config, require_login=False, zones=args.data_dir / "zones.json")  # no login: history needs none
+        apply_hours(cameras, args.data_dir)
         site = load_site(args.config)
     except ConfigError as e:
         print(f"camera-mcp: {e}", file=sys.stderr)

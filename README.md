@@ -348,6 +348,11 @@ Counts follow the tags, in Analytics' timeline and in `activity_summary` (so in 
 too): a visit tagged false is left out, and one you named counts under that name and its group
 (a group or class name as itself, otherwise the group the log files that name under).
 
+**Recording times.** Each Live tile says when its camera records ("records all day", "not recording
+until 7 PM"); click that to pick all day or a start and end time. It applies within seconds, with no
+restart, and is kept in `data/hours.json`, which then wins over the camera's `active:` in
+`cameras.yaml`. Live video plays at any hour; outside its times a camera just isn't recorded.
+
 On a phone the feeds page keeps its top short: paused cameras share one chip, and the filters fold
 behind one button that says what they're set to (tap it to change them).
 
