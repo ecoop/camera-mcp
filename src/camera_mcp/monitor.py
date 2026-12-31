@@ -46,6 +46,7 @@ from camera_mcp.capture import FFMPEG
 from camera_mcp.config import (Camera, ConfigError, default_config_path, default_data_dir, find_camera, load_cameras,
                                load_site)
 from camera_mcp.detect import Detector, SpeciesNetDetector, available
+from camera_mcp.finder import located
 from camera_mcp.gate import GateRules, in_zones, judge
 from camera_mcp.motion import MotionDetector, MotionWindows, Window
 from camera_mcp.probe import ProbeError, probe_stream
@@ -277,7 +278,14 @@ class CameraWorker:
             while not self.stop.is_set():
                 if not self._await_active():
                     break
-                args = ringbuffer.recorder_args(self.camera, self.seg_dir, self.s.segment_seconds)
+                try:
+                    camera = located(self.camera)  # the router may have given it a new address
+                except OSError as e:
+                    if not self._retry(attempt, str(e)):
+                        break
+                    attempt += 1
+                    continue
+                args = ringbuffer.recorder_args(camera, self.seg_dir, self.s.segment_seconds)
                 proc = self._run(args, stdout=subprocess.DEVNULL, env=ringbuffer.recorder_env())
                 self.pid_file.write_text(str(proc.pid))
                 errors = _tail(proc)
@@ -298,15 +306,15 @@ class CameraWorker:
     # ---- watcher ------------------------------------------------------------------
 
     def _watch(self) -> None:
-        source = self.camera.substream() or self.camera
         attempt = 0
         try:
             while not self.stop.is_set():
                 if not self._await_active():
                     break
                 try:
+                    source = located(self.camera.substream() or self.camera)
                     info = probe_stream(source)
-                except ProbeError as e:
+                except (ProbeError, OSError) as e:
                     if not self._retry(attempt, f"motion stream: {e}"):
                         break
                     attempt += 1

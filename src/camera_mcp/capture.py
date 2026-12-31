@@ -25,6 +25,7 @@ import numpy as np
 
 from camera_mcp.config import Camera
 from camera_mcp.credentials import NO_LOGIN, redact
+from camera_mcp.finder import located
 
 def find_tool(name: str, override_env: str) -> str:
     """Locate an ffmpeg-family binary: an explicit override, then PATH, then the usual Homebrew
@@ -57,10 +58,10 @@ class Frame:
 
 def reachable(camera: Camera, timeout: float = 1.0) -> bool:
     """Cheap liveness check: a TCP connect for streams, a file check otherwise. No decode."""
-    endpoint = camera.endpoint()
-    if endpoint is None:
+    if not camera.is_stream:
         return os.path.exists(camera.source)
     try:
+        endpoint = located(camera).endpoint()
         with socket.create_connection(endpoint, timeout=timeout):
             return True
     except OSError:
@@ -81,6 +82,10 @@ def grab_frame(camera: Camera, timeout: float = 5.0) -> Frame:
         raise CaptureError(f"{camera.name}: {NO_LOGIN}")
     if not camera.is_stream and not os.path.exists(camera.source):
         raise CaptureError(f"{camera.name}: source file not found")
+    try:
+        camera = located(camera)
+    except OSError as e:
+        raise CaptureError(f"{camera.name}: {e}") from None
     try:
         proc = subprocess.run(_ffmpeg_args(camera, timeout), capture_output=True, timeout=timeout + 5)
     except FileNotFoundError:

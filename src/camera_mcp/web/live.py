@@ -30,6 +30,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from camera_mcp.capture import FFMPEG, CaptureError, grab_frame
+from camera_mcp.finder import located
 from camera_mcp.credentials import redact
 from camera_mcp.recorder import stop_process
 from camera_mcp.times import epoch
@@ -177,7 +178,7 @@ class Feed:
             args += ["-rtsp_transport", "tcp", "-timeout", "10000000"]
         else:
             args += ["-re", "-stream_loop", "-1"]  # a file (tests, demos): play it on a loop
-        return args + ["-i", self.source.source, "-an", "-vf", f"fps={FEED_FPS}", "-q:v", "5",
+        return args + ["-i", located(self.source).source, "-an", "-vf", f"fps={FEED_FPS}", "-q:v", "5",
                        "-f", "image2pipe", "-c:v", "mjpeg", "-"]
 
     def _read_some(self) -> bool:
