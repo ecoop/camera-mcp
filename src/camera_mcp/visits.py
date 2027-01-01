@@ -137,8 +137,9 @@ class VisitTracker:
             for d in dets:
                 visit.votes[(d.label.name, d.label.taxonomy)] += max(d.label.score, 0.01) * d.box.conf
             best = max(dets, key=lambda d: d.box.conf)
-            if frame is not None and best.box.conf > visit.best_conf:
-                visit.best_conf = best.box.conf
+            conf = round(best.box.conf, 3)  # as stored, so a tie picks the frame the viewer does (best_frame)
+            if frame is not None and conf > visit.best_conf:
+                visit.best_conf = conf
                 visit.thumbnail = crop(frame, best.box)
                 visit.best_t = t  # the monitor tags this with its segment and saves the full frame
             visit.log.append((t, dets))

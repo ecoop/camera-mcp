@@ -200,6 +200,7 @@ class CameraWorker:
         self.queued: dict[Path, float] = {}  # segments waiting for the analyzer -> their start
         self.pending_visits: list[Visit] = []  # closed visits waiting for their clip
         self.analysis_finished = threading.Event()
+        self._last_frame_t = 0.0  # the last analysed frame's time (see frame_time)
         self._dims: tuple[int, int] | None = None  # main-stream frame size, for decoding segments
         self.lock = threading.Lock()
         self.procs: set[subprocess.Popen] = set()
@@ -544,6 +545,15 @@ class CameraWorker:
                  f"; hidden ({visit.suppressed})" if visit.suppressed else "")
         with self.lock:
             self.pending_visits.append(visit)
+
+    def frame_time(self, t: float) -> float:
+        """`t`, or a millisecond after the last frame's time if that was the same. Segments are named to
+        the second and run a little over, so one's last frame and the next one's first can both come out
+        at the same second; a visit's frames are told apart by their times."""
+        if 0 <= self._last_frame_t - t < 0.01:
+            t = self._last_frame_t + 0.001
+        self._last_frame_t = t
+        return t
 
     def _finish_visits(self, final: bool) -> None:
         with self.lock:
@@ -923,7 +933,7 @@ class Analyzer:
                 return i  # frames analysed before the stop
             full = np.frombuffer(proc.stdout[i * size:(i + 1) * size], np.uint8).reshape(native_h, native_w, 3)
             frame = analysis_frame(full, crop, scale)
-            t = seg.start + i * every
+            t = worker.frame_time(seg.start + i * every)
             in_zone, zoned = zone_drop(worker.camera), [0]
 
             def drop(box, test=in_zone):  # counts each box it drops, whichever layer drops it
