@@ -12,6 +12,7 @@ import json
 import sqlite3
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 from camera_mcp.times import iso
@@ -425,10 +426,11 @@ class Store:
         """Store the frames of a visits.Visit.log (their boxes) that aren't stored yet. They are written
         as they come while the visit is open, so its boxes can be shown and survive a monitor that is
         killed; at close this adds any that are missing. The caller holds the lock."""
-        have = {ts for (ts,) in self._db.execute("SELECT ts FROM visit_frames WHERE visit_id = ?", (visit_id,))}
+        have = Counter(ts for (ts,) in self._db.execute("SELECT ts FROM visit_frames WHERE visit_id = ?", (visit_id,)))
         rows = []
         for t, dets in log:
-            if (ts := iso(t)) in have:
+            if have[ts := iso(t)] > 0:  # counted: two frames can share a time, and both are kept
+                have[ts] -= 1
                 continue
             best = max(dets, key=lambda d: d.box.conf)
             rows.append((visit_id, ts, best.label.name, best.label.taxonomy, round(best.label.score, 3),
